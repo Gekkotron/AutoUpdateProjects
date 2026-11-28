@@ -71,12 +71,17 @@ pub async fn require_token(State(state): State<AppState>, req: Request, next: Ne
     }
 }
 
-/// Full router. Task 6 (`/mcp`) and Task 7 (web) add one `.merge(..)` each.
+/// Full router. Task 7 (web) adds one `.merge(..)` each.
 pub fn router(state: AppState) -> Router {
     let bearer = middleware::from_fn_with_state(state.clone(), require_token);
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .merge(crate::api::routes().layer(bearer))
+        .merge(crate::api::routes().layer(bearer.clone()))
+        .merge(
+            Router::new()
+                .nest_service("/mcp", crate::mcp::service(state.clone()))
+                .layer(bearer),
+        )
         .with_state(state)
 }
 

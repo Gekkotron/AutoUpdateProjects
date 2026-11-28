@@ -64,17 +64,28 @@ pub fn project_view(state: &AppState, p: &Project) -> ProjectView {
     }
 }
 
+/// All projects as REST/MCP views. Blocking (runs `git`); call from a blocking context.
+pub(crate) fn project_views(state: &AppState) -> Vec<ProjectView> {
+    state
+        .store
+        .list()
+        .iter()
+        .map(|p| project_view(state, p))
+        .collect()
+}
+
+/// A job with its clamped log tail (default 100, range 1..=2000), or `None` if unknown.
+pub(crate) fn job_view(state: &AppState, id: &str, tail: Option<usize>) -> Option<JobView> {
+    let tail = tail.unwrap_or(DEFAULT_TAIL).clamp(1, MAX_TAIL);
+    let job = state.runner.get(id)?;
+    let log_tail = state.runner.log_tail(id, tail).unwrap_or_default();
+    Some(JobView { job, log_tail })
+}
+
 async fn list_projects(State(state): State<AppState>) -> Json<Vec<ProjectView>> {
-    let views = tokio::task::spawn_blocking(move || {
-        state
-            .store
-            .list()
-            .iter()
-            .map(|p| project_view(&state, p))
-            .collect()
-    })
-    .await
-    .unwrap_or_default();
+    let views = tokio::task::spawn_blocking(move || project_views(&state))
+        .await
+        .unwrap_or_default();
     Json(views)
 }
 
@@ -90,10 +101,8 @@ async fn get_job(
     Path(id): Path<String>,
     Query(q): Query<TailQuery>,
 ) -> Response {
-    let tail = q.tail.unwrap_or(DEFAULT_TAIL).clamp(1, MAX_TAIL);
-    let Some(job) = state.runner.get(&id) else {
-        return not_found("unknown job");
-    };
-    let log_tail = state.runner.log_tail(&id, tail).unwrap_or_default();
-    Json(JobView { job, log_tail }).into_response()
+    match job_view(&state, &id, q.tail) {
+        Some(view) => Json(view).into_response(),
+        None => not_found("unknown job"),
+    }
 }
