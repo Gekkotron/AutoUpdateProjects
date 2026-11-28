@@ -81,9 +81,11 @@ is built. `./update.sh --version vX.Y.Z` pins a release.
 
 Because the repository is private, the user that runs the service needs:
 
-- GitHub CLI access for the release download: `gh auth login`, or
-  `GITHUB_TOKEN` in the unit's environment (`systemctl --user edit
-  geekom-updater`, then add `Environment=GITHUB_TOKEN=...` under `[Service]`);
+- GitHub CLI access for the release download: `gh auth login` (recommended).
+  Otherwise set `GITHUB_TOKEN` as an env value of the geekom-updater project on
+  the web page. Jobs start with a cleared environment, so a variable set in the
+  systemd unit never reaches `update.sh`; a project env value reaches only that
+  project's script, and it is stored in `projects.json`;
 - git access to pull the repository, for example `gh auth setup-git` or an SSH
   deploy key.
 
