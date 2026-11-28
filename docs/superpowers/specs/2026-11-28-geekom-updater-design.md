@@ -48,8 +48,8 @@ the job finishes as succeeded before the service restarts.
   list, update and read jobs.
 - A project folder outside the configured `projects_root`.
 - Reachable from the public internet, or callable without credentials.
-- Hostnames, IPs, tokens or real paths committed to the repo (it may become
-  public).
+- Hostnames, IPs, tokens or real paths committed to the repo (keep it free of
+  these even though the repository is private).
 
 ## Constraints
 
@@ -246,10 +246,12 @@ log rotation details, poll interval for health.
 
 1. **Hoopoe runs the source build on the GEEKOM**, so its `command` is
    `["./update.sh"]`. Every merged PR goes live after an update.
-2. **Delivery is a GitHub release.** The repo is pushed as **public**
-   `Gekkotron/AutoUpdateProjects`. A tag-triggered workflow builds a static
+2. **Delivery is a GitHub release.** The repo is **private**
+   (`Gekkotron/AutoUpdateProjects`). A tag-triggered workflow builds a static
    `x86_64-unknown-linux-musl` binary and attaches it to the GitHub release.
    `install.sh` on the GEEKOM downloads the latest release (or a pinned
-   `--version`), then installs or upgrades the binary and the unit. Upgrading
-   means running `install.sh` again. The repo contains no hostnames, IPs or
-   tokens: CI checks this with the same grep used in the other public repos.
+   `--version`) with `gh release download` (gh authenticated as the service
+   user), falling back to `GITHUB_TOKEN` through the REST API, then installs or
+   upgrades the binary and the unit. Upgrading means running `install.sh`
+   again. The repo contains no hostnames, IPs or tokens: CI checks this with the
+   same grep used in the other repos.

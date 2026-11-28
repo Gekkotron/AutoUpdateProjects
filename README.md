@@ -33,16 +33,26 @@ It is meant to listen on a Tailscale address only.
 
 On the server, as a normal user (not root), Linux x86_64 only:
 
+The repository is private, so authenticate first with the GitHub CLI
+(`gh auth login`), then clone and run the installer:
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Gekkotron/AutoUpdateProjects/main/install.sh -o install.sh
-bash install.sh            # or: bash install.sh --version vX.Y.Z
+gh auth login
+gh repo clone Gekkotron/AutoUpdateProjects
+cd AutoUpdateProjects
+./install.sh               # or: ./install.sh --version vX.Y.Z
 ```
 
-If you cloned the repository, run `bash install.sh` from it instead.
+The installer downloads the release with `gh release download` when `gh` is
+authenticated as the user running it. Without `gh`, it falls back to the REST
+API using the `GITHUB_TOKEN` environment variable (a token that can read the
+repository's releases; `jq` or `python3` is needed to parse the response). The
+token is passed to `curl` through a config file descriptor, never on the command
+line.
 
 The script:
 
-1. downloads the static release binary and verifies its SHA-256 checksum;
+1. downloads the static release binary (authenticated, see above) and verifies its SHA-256 checksum;
 2. installs it atomically to `~/.local/bin/geekom-updater`;
 3. on **first install only**, asks for `listen` and `projects_root`, writes
    `~/.config/geekom-updater/config.toml` and a random token file next to it
@@ -53,7 +63,7 @@ The script:
 5. runs `geekom-updater check` and prints the `claude mcp add` command. The
    token is never printed.
 
-**To upgrade, run `install.sh` again.** The config and token are never touched.
+**To upgrade, run `install.sh` again** (or `./update.sh`). The config and token are never touched.
 Releases are built by a tag-triggered workflow (`v*`), which attaches
 `geekom-updater-x86_64-unknown-linux-musl.tar.gz` and its `.sha256` file.
 
@@ -68,6 +78,14 @@ project on the admin page, or run `./update.sh` by hand. The script does
 untouched, no prompts). It moves to the **latest GitHub release**, not to
 `main`: merging alone does nothing until a `v*` tag is pushed and the release
 is built. `./update.sh --version vX.Y.Z` pins a release.
+
+Because the repository is private, the user that runs the service needs:
+
+- GitHub CLI access for the release download: `gh auth login`, or
+  `GITHUB_TOKEN` in the unit's environment (`systemctl --user edit
+  geekom-updater`, then add `Environment=GITHUB_TOKEN=...` under `[Service]`);
+- git access to pull the repository, for example `gh auth setup-git` or an SSH
+  deploy key.
 
 When it runs as a job of the service itself, the restart is deferred: the
 script installs with `--no-restart`, then schedules the restart a few seconds
