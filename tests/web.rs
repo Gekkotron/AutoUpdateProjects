@@ -252,6 +252,64 @@ async fn env_line_without_equals_is_form_error() {
 }
 
 #[tokio::test]
+async fn project_named_new_is_editable() {
+    let env = env_with(&[("new", "echo hi")]).await;
+    let c = logged_in(&env).await;
+    let page = c.get(env.url("/projects/new/edit")).send().await.unwrap();
+    let body = page.text().await.unwrap();
+    assert!(body.contains("action=\"/projects/new/edit\""), "{body}");
+    let r = post_form(
+        &env,
+        &c,
+        "/projects/new/edit",
+        &[
+            ("repo", "me/changed"),
+            ("folder", "new"),
+            ("name", "new"),
+            ("timeout_minutes", "7"),
+            ("health_url", ""),
+            ("env", ""),
+        ],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(env.state.store.get("new").unwrap().repo, "me/changed");
+}
+
+#[tokio::test]
+async fn add_form_shows_detected_script() {
+    let env = env_with(&[]).await;
+    make_folder(&env, "WithScript");
+    std::fs::create_dir_all(env.projects_root.join("Bare")).unwrap();
+    let c = logged_in(&env).await;
+    let body = c
+        .get(env.url("/projects/new"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("WithScript (update.sh)"), "{body}");
+    assert!(body.contains("Bare (no update script)"), "{body}");
+}
+
+#[tokio::test]
+async fn remove_form_asks_for_confirmation() {
+    let env = env_with(&[("alpha", "echo hi")]).await;
+    let c = logged_in(&env).await;
+    let body = c
+        .get(env.url("/"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("onsubmit=\"return confirm("), "{body}");
+}
+
+#[tokio::test]
 async fn edit_and_remove() {
     let env = env_with(&[("alpha", "echo hi")]).await;
     let c = logged_in(&env).await;
@@ -264,7 +322,7 @@ async fn edit_and_remove() {
     let r = post_form(
         &env,
         &c,
-        "/projects/alpha",
+        "/projects/alpha/edit",
         &[
             ("repo", "me/renamed"),
             ("folder", "alpha"),
@@ -381,7 +439,7 @@ async fn token_cannot_mutate_projects() {
     for (path, form) in [
         ("/projects", vec![("repo", "me/o"), ("folder", "Other")]),
         (
-            "/projects/alpha",
+            "/projects/alpha/edit",
             vec![("repo", "me/o"), ("folder", "alpha")],
         ),
         ("/projects/alpha/remove", vec![]),
@@ -462,7 +520,7 @@ async fn edit_missing_folder_does_not_retarget() {
     let r = post_form(
         &env,
         &c,
-        "/projects/alpha",
+        "/projects/alpha/edit",
         &[
             ("repo", "owner/alpha"),
             ("folder", "alpha"),

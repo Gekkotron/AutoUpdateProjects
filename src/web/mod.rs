@@ -39,8 +39,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/", get(list))
         .route("/projects/new", get(new_page))
         .route("/projects", post(add))
-        .route("/projects/{name}/edit", get(edit_page))
-        .route("/projects/{name}", post(edit))
+        .route("/projects/{name}/edit", get(edit_page).post(edit))
         .route("/projects/{name}/remove", post(remove))
         .route("/projects/{name}/update", post(update))
         .route("/projects/{name}/log", get(log_page))
@@ -225,10 +224,19 @@ fn render_form(
         .and_then(|n| state.store.get(n))
         .and_then(|p| detect_update_script(&p.dir))
         .map(|s| s.display().to_string());
+    let folders: Vec<(String, bool)> = state
+        .store
+        .candidate_folders()
+        .into_iter()
+        .map(|f| {
+            let has_script = detect_update_script(&state.cfg.projects_root.join(&f)).is_some();
+            (f, has_script)
+        })
+        .collect();
     pages::form(&FormPage {
         editing,
         values,
-        folders: &state.store.candidate_folders(),
+        folders: &folders,
         script,
         error,
     })

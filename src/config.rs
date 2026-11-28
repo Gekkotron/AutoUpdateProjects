@@ -78,6 +78,14 @@ impl ServiceConfig {
             bail!("config {}: keep_jobs must be at least 1", path.display());
         }
 
+        if raw.listen.ip().is_unspecified() {
+            bail!(
+                "config {}: listen address {} binds every interface; use the Tailscale address (or 127.0.0.1)",
+                path.display(),
+                raw.listen
+            );
+        }
+
         Ok(Self {
             listen: raw.listen,
             projects_root,
@@ -170,6 +178,23 @@ mod tests {
         let err = format!("{:#}", ServiceConfig::load(&path).unwrap_err());
         assert!(err.contains("projects_root"), "{err}");
         assert!(err.contains("config.toml"), "{err}");
+    }
+
+    #[test]
+    fn rejects_wildcard_listen() {
+        for listen in ["0.0.0.0:7878", "[::]:7878"] {
+            let dir = TempDir::new().unwrap();
+            let body = format!(
+                "listen = \"{listen}\"\nprojects_root = \"{}\"\ntoken_file = \"t\"\nstate_dir = \"{}\"\n",
+                dir.path().display(),
+                dir.path().join("s").display()
+            );
+            let err = format!(
+                "{:#}",
+                ServiceConfig::load(&write_cfg(&dir, &body)).unwrap_err()
+            );
+            assert!(err.contains("every interface"), "{err}");
+        }
     }
 
     #[test]

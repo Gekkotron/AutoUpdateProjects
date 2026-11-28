@@ -38,7 +38,7 @@ pub fn is_active(s: JobState) -> bool {
     matches!(s, JobState::Queued | JobState::Running)
 }
 
-/// UTC `HH:MM` for today, otherwise `YYYY-MM-DD HH:MM`.
+/// `HH:MM UTC` for today, otherwise `YYYY-MM-DD HH:MM UTC`.
 pub fn fmt_time(t: OffsetDateTime) -> String {
     let t = t.to_offset(time::UtcOffset::UTC);
     let fmt = if t.date() == OffsetDateTime::now_utc().date() {
@@ -46,7 +46,7 @@ pub fn fmt_time(t: OffsetDateTime) -> String {
     } else {
         format_description!("[year]-[month]-[day] [hour]:[minute]")
     };
-    t.format(&fmt).unwrap_or_default()
+    format!("{} UTC", t.format(&fmt).unwrap_or_default())
 }
 
 fn short(s: &str) -> String {
@@ -137,7 +137,7 @@ pub fn list(views: &[ProjectView]) -> Markup {
                             form.inline method="post" action={"/projects/" (v.name) "/update"} { button { "Update" } }
                             " " a href={"/projects/" (v.name) "/log"} { "Log" }
                             " " a href={"/projects/" (v.name) "/edit"} { "Edit" }
-                            " " form.inline method="post" action={"/projects/" (v.name) "/remove"} { button { "Remove" } }
+                            " " form.inline method="post" action={"/projects/" (v.name) "/remove"} onsubmit="return confirm('Remove this project?')" { button { "Remove" } }
                         }
                     }
                 }
@@ -150,7 +150,8 @@ pub struct FormPage<'a> {
     /// `None` for the new-project form, else the project being edited.
     pub editing: Option<&'a str>,
     pub values: &'a FormValues,
-    pub folders: &'a [String],
+    /// Candidate folders with whether an update script was detected in each.
+    pub folders: &'a [(String, bool)],
     /// Detected update script (edit form only).
     pub script: Option<String>,
     pub error: Option<&'a str>,
@@ -158,7 +159,7 @@ pub struct FormPage<'a> {
 
 pub fn form(p: &FormPage) -> Markup {
     let action = match p.editing {
-        Some(n) => format!("/projects/{n}"),
+        Some(n) => format!("/projects/{n}/edit"),
         None => "/projects".to_string(),
     };
     let v = p.values;
@@ -176,13 +177,17 @@ pub fn form(p: &FormPage) -> Markup {
                 input type="text" id="repo" name="repo" value=(v.repo);
                 label for="folder" { "Folder" }
                 select id="folder" name="folder" {
-                    @let known = p.folders.contains(&v.folder);
+                    @let known = p.folders.iter().any(|(f, _)| *f == v.folder);
                     @if !known && p.editing.is_some() && !v.folder.is_empty() {
                         option value=(v.folder) selected { (v.folder) " (missing)" }
                     } @else if !known {
                         option value="" disabled selected { "\u{2014} pick a folder \u{2014}" }
                     }
-                    @for f in p.folders { option value=(f) selected[*f == v.folder] { (f) } }
+                    @for (f, has_script) in p.folders {
+                        option value=(f) selected[*f == v.folder] {
+                            (f) @if *has_script { " (update.sh)" } @else { " (no update script)" }
+                        }
+                    }
                 }
                 label for="name" { "Name (optional)" }
                 input type="text" id="name" name="name" value=(v.name);
@@ -230,9 +235,29 @@ pub fn log(project: &str, job: Option<&Job>, text: &str, history: &[Job]) -> Mar
 }
 
 /// Polls the plain-text log while the job is queued/running. Only ever sets
-/// `textContent`, so log output can never inject markup.
-const POLL_JS: &str = "(function(){var pre=document.getElementById('log'),st=document.getElementById('state');\
-function tick(){fetch(pre.dataset.url).then(function(r){var s=r.headers.get('X-Job-State');\
-return r.text().then(function(t){pre.textContent=t;if(s){st.textContent=s;}\
-if(s==='queued'||s==='running'){setTimeout(tick,2000);}});}).catch(function(){setTimeout(tick,2000);});}\
-setTimeout(tick,2000);})();";
+/// `textContent`, so log output can never inject markup. A redirect (expired
+/// session) or an error status stops polling with a message; network errors
+/// back off up to 30 s; a finished job reloads the page so the error line and
+/// commit heads appear.
+const POLL_JS: &str = "(function(){var pre=document.getElementById('log'),st=document.getElementById('state'),d=2000;\
+function msg(t,href){var p=document.createElement('p');p.className='err';if(href){var a=document.createElement('a');a.href=href;a.textContent=t;p.appendChild(a);}else{p.textContent=t;}pre.parentNode.insertBefore(p,pre);}\
+function retry(){setTimeout(tick,d);d=Math.min(d*2,30000);}\
+function tick(){fetch(pre.dataset.url).then(function(r){\
+if(r.redirected){msg('Session expired - log in again','/login');return;}\
+if(!r.ok){msg(r.status===404?'Job not found':'Could not load the log (HTTP '+r.status+')');return;}\
+var s=r.headers.get('X-Job-State');\
+return r.text().then(function(t){d=2000;pre.textContent=t;if(s){st.textContent=s;}\
+if(s==='queued'||s==='running'){setTimeout(tick,d);}else if(s){location.reload();}});}).catch(retry);}\
+setTimeout(tick,d);})();";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_labelled_utc() {
+        assert!(fmt_time(OffsetDateTime::now_utc()).ends_with(" UTC"));
+        let old = OffsetDateTime::UNIX_EPOCH;
+        assert_eq!(fmt_time(old), "1970-01-01 00:00 UTC");
+    }
+}

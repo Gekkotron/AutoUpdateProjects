@@ -11,6 +11,9 @@ use subtle::ConstantTimeEq;
 
 /// True when `header_value` is exactly `Bearer <expected>` (constant-time compare).
 pub fn token_matches(expected: &str, header_value: Option<&str>) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
     let Some(presented) = header_value.and_then(|h| h.strip_prefix("Bearer ")) else {
         return false;
     };
@@ -128,6 +131,12 @@ mod tests {
     use super::*;
     use std::thread::sleep;
     use std::time::Duration;
+
+    #[test]
+    fn empty_expected_token_never_matches() {
+        assert!(!token_matches("", Some("Bearer ")));
+        assert!(!token_matches("", Some("Bearer x")));
+    }
 
     #[test]
     fn bearer_ok() {

@@ -15,8 +15,8 @@ It is meant to listen on a Tailscale address only.
 
 - **Two credentials, two scopes.**
   - The **bearer token** (Claude, `curl`) can list projects, start an update and
-    read a job. It can never change the project list: every add/edit/remove
-    route answers 401/403 to a token.
+    read a job. It can never change the project list: on the add/edit/remove
+    routes it is redirected to the login page or refused.
   - The **admin password** (web page only) can do all of that plus add, edit and
     remove projects. It is stored as an argon2id hash.
 - **Root containment.** A project folder must be a direct child of
@@ -108,7 +108,11 @@ use the add form:
   project).
 
 The update script is detected automatically (`update.sh`, then
-`tools/update.sh`). The page also starts updates and shows job logs.
+`tools/update.sh`); the folder list shows which one each folder has. The page
+also starts updates and shows job logs.
+
+Renaming a project fails any job still queued under the old name and leaves the
+old name's job history unpruned.
 
 ## REST reference
 

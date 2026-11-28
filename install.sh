@@ -222,8 +222,10 @@ mkdir -p "$UNIT_DIR"
 unit_file > "$UNIT.new"
 mv -f "$UNIT.new" "$UNIT"
 
-loginctl enable-linger "$USER" \
-    || echo "WARNING: 'loginctl enable-linger' failed; the service may stop when you log out." >&2
+if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)" != "yes" ]; then
+    loginctl enable-linger "$USER" \
+        || echo "WARNING: 'loginctl enable-linger' failed; the service may stop when you log out." >&2
+fi
 
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     XDG_RUNTIME_DIR="/run/user/$(id -u)"
