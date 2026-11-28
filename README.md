@@ -9,7 +9,8 @@ project's folder, and exposes that through:
 - a tiny admin web page (admin password), to see projects, start updates, read
   logs, and add, edit or remove projects.
 
-It is meant to listen on a Tailscale address only.
+It is meant to listen on the server's LAN address only, on a trusted home
+network, and never to be reachable from the internet.
 
 ## Security model
 
@@ -25,9 +26,12 @@ It is meant to listen on a Tailscale address only.
   the project folder and executable, can ever run. There is no configurable
   command, and nothing from an HTTP request becomes part of a command line or a
   path except a project name looked up in the store.
-- **Network.** Bind to the Tailscale address, not `0.0.0.0`. There is no TLS in
-  the process: the tailnet encrypts the traffic. Only `GET /healthz` and the
-  login page are open.
+- **Network.** Bind to the server's LAN address. Wildcard addresses (`0.0.0.0`,
+  `::`) are refused. Reserve that address in your router's DHCP settings: if it
+  changes, the service cannot bind. There is no TLS, so the token and the
+  password cross the LAN in clear text. Keep the server on a network you trust,
+  and never forward its port on the router. Only `GET /healthz` and the login
+  page are open.
 
 ## Install and upgrade
 
@@ -67,8 +71,7 @@ The script:
 Releases are built by a tag-triggered workflow (`v*`), which attaches
 `geekom-updater-x86_64-unknown-linux-musl.tar.gz` and its `.sha256` file.
 
-To rotate the token, edit the token file and run
-`systemctl --user restart geekom-updater`.
+To read or rotate the token, see [Getting the token](#getting-the-token).
 
 ## Updating geekom-updater itself
 
@@ -119,7 +122,7 @@ geekom-updater [--config <path>] set-password [--stdin]
 
 ## Adding a project on the admin page
 
-Open `http://<tailscale-host>:<port>/`, log in with the admin password, and
+Open `http://<server-lan-ip>:<port>/`, log in with the admin password, and
 use the add form:
 
 - **Name**: `^[a-z0-9-]{1,40}$`.
@@ -149,7 +152,7 @@ A Job has `state` (`queued`, `running`, `succeeded`, `failed`, `timed_out`),
 `head_before`, `head_after`, `health`, `exit_code` and `error`.
 
 ```sh
-curl -H "Authorization: Bearer $(cat <token-file>)" http://<tailscale-host>:<port>/api/projects
+curl -H "Authorization: Bearer $(cat <token-file>)" http://<server-lan-ip>:<port>/api/projects
 ```
 
 ## MCP setup
@@ -159,10 +162,47 @@ token). Tools: `list_projects`, `update_project {project}`,
 `get_job {job_id, tail_lines?}`. On the machine running Claude Code:
 
 ```sh
-claude mcp add --scope user --transport http geekom http://<tailscale-host>:7878/mcp --header "Authorization: Bearer <token>"
+claude mcp add --scope user --transport http geekom http://<server-lan-ip>:7878/mcp --header "Authorization: Bearer <token>"
 ```
 
-Get the token from whoever runs the server; never paste it in a chat.
+See [Getting the token](#getting-the-token) for how to fill in `<token>`
+without pasting it in a chat.
+
+## Getting the token
+
+`install.sh` creates the bearer token on first install: 64 random hex
+characters in `~/.config/geekom-updater/token`, mode 600, owned by the user
+that runs the service. It is never printed. The `token_file` key in
+`config.toml` says where it lives.
+
+**Read it** on the server:
+
+```sh
+cat ~/.config/geekom-updater/token
+```
+
+**Register the MCP server without copying the token by hand.** On the machine
+running Claude Code, with SSH access to the server, run the following. The
+single quotes make `~` expand on the server, not locally.
+
+```sh
+claude mcp add --scope user --transport http geekom http://<server-lan-ip>:7878/mcp \
+  --header "Authorization: Bearer $(ssh <user>@<server-lan-ip> 'cat ~/.config/geekom-updater/token')"
+```
+
+Claude Code stores the header in its own config, so treat that file like the
+token. Never paste the token in a chat, an issue or a commit.
+
+**Rotate it** on the server (it must be at least 32 characters; the file keeps
+its mode 600):
+
+```sh
+openssl rand -hex 32 > ~/.config/geekom-updater/token
+systemctl --user restart geekom-updater
+```
+
+Then update every client: `claude mcp remove geekom`, and run the
+`claude mcp add` command above again.
 
 ## Claude's post-merge routine
 
@@ -186,9 +226,9 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 CI also fails the build if tracked files contain private IPv4 ranges (the
-192.168 and 10.x blocks), Tailscale or home-server hostnames, or absolute home
-folder paths for Linux or macOS users. It does not scan for tokens, so never commit one. Use
-placeholders such as `<tailscale-ip>` and `<user>`.
+192.168, 10.x and 172.16/12 blocks, and 100.64/10), home-server hostnames, or
+absolute home folder paths for Linux or macOS users. It does not scan for tokens, so never commit one. Use
+placeholders such as `<server-lan-ip>` and `<user>`.
 
 ## License
 
