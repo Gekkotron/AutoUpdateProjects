@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  private-info:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail on private information
+        run: |
+          if git grep -nIE '(192\.168\.|\b10\.[0-9]+\.[0-9]+\.|ts\.net|geekoma|/home/[a-z]|/Users/)' -- ':!docs/superpowers/plans' ':!.github/workflows/ci.yml'; then
+            echo "Private information found" >&2
+            exit 1
+          fi
