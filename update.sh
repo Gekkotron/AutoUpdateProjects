@@ -21,6 +21,7 @@ main() {
         # Restarting the unit would kill this job: install now, restart later,
         # from outside the unit's cgroup.
         ./install.sh --no-restart "$@"
+        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
         systemd-run --user --on-active=5s \
             --unit="geekom-updater-restart-$(date +%s)" \
             systemctl --user restart geekom-updater.service

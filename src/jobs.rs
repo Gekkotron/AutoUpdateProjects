@@ -367,7 +367,12 @@ async fn run_job(inner: &Arc<Inner>, id: &str) {
         .stderr(Stdio::from(log.1))
         .process_group(0)
         .kill_on_drop(false);
-    for key in ["HOME", "USER"] {
+    for key in [
+        "HOME",
+        "USER",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
         }
@@ -892,6 +897,35 @@ mod tests {
         let log = r.log_tail(&j.id, 10).unwrap();
         assert!(log.contains("foo=bar"), "{log}");
         assert!(log.contains(&format!("path={}", f.cfg.path)), "{log}");
+    }
+
+    #[tokio::test]
+    async fn runtime_dir_and_bus_passed_through() {
+        // SAFETY: only this test touches these two variables.
+        unsafe {
+            std::env::set_var("XDG_RUNTIME_DIR", "/run/user/test-1234");
+            std::env::set_var(
+                "DBUS_SESSION_BUS_ADDRESS",
+                "unix:path=/run/user/test-1234/bus",
+            );
+        }
+        let f = fx(20);
+        add(
+            &f,
+            "a",
+            "echo \"xdg=$XDG_RUNTIME_DIR bus=$DBUS_SESSION_BUS_ADDRESS\"",
+            None,
+            &[],
+        );
+        let r = runner(&f, None, WIN);
+        let j = r.enqueue("a").unwrap();
+        let j = wait_done(&r, &j.id).await;
+        let log = r.log_tail(&j.id, 10).unwrap();
+        assert!(log.contains("xdg=/run/user/test-1234"), "{log}");
+        assert!(
+            log.contains("bus=unix:path=/run/user/test-1234/bus"),
+            "{log}"
+        );
     }
 
     #[tokio::test]
