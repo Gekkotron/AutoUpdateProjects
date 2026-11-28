@@ -27,8 +27,16 @@ what happened.
   the service only runs it.
 - Automatic triggering (webhooks, polling, timers). Updates happen only when
   asked.
-- Rollback, multi-host, self-update of the service itself, a styled or
+- Rollback, multi-host, a styled or
   JS-framework UI (the page is deliberately tiny).
+
+Self-update is handled by the repo's own `update.sh`: it pulls, then runs
+`install.sh` to move to the latest GitHub release (a pushed `v*` tag, not
+`main`). The service can be registered as a project of itself. When the script
+runs inside the service (the unit's cgroup, or `GEEKOM_UPDATER_JOB=1`, which
+the runner sets on every job), it uses `install.sh --no-restart` and schedules
+the restart with `systemd-run --user --on-active=5s`, outside the cgroup, so
+the job finishes as succeeded before the service restarts.
 
 ## Anti-goals (failure even if it "works")
 
