@@ -9,10 +9,11 @@ license = "MIT"
 [dependencies]
 anyhow = "1"
 argon2 = "0.6"
+axum = "0.8"
 clap = { version = "4.6", features = ["derive"] }
 nix = { version = "0.32", features = ["signal", "process"] }
 rand = "0.10"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 rpassword = "7.5.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -22,6 +23,8 @@ time = { version = "0.3.55", features = ["serde", "formatting", "parsing", "macr
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
 toml = "1.2"
 toml_edit = "0.25.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [dev-dependencies]
 tempfile = "3"

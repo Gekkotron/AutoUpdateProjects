@@ -40,7 +40,8 @@ fn main() {
     let config_path = expand_tilde(&cli.config);
     let result = match cli.command {
         Command::SetPassword { stdin } => set_password(&config_path, stdin),
-        Command::Serve | Command::Check => {
+        Command::Serve => serve(&config_path),
+        Command::Check => {
             eprintln!("not implemented yet");
             std::process::exit(2);
         }
@@ -49,6 +50,20 @@ fn main() {
         eprintln!("error: {e:#}");
         std::process::exit(1);
     }
+}
+
+fn serve(config_path: &Path) -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+    let cfg = geekom_updater::config::ServiceConfig::load(config_path)?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(geekom_updater::app::serve(cfg))
 }
 
 fn set_password(config_path: &Path, from_stdin: bool) -> anyhow::Result<()> {
