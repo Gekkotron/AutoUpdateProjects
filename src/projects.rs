@@ -52,6 +52,8 @@ pub enum ProjectError {
     InvalidEnvKey,
     #[error("a project with this name already exists")]
     DuplicateName,
+    #[error("timeout_minutes must be at least 1")]
+    InvalidTimeout,
     #[error("project not found")]
     NotFound,
     #[error("could not save projects: {0}")]
@@ -130,12 +132,24 @@ pub fn detect_update_script(dir: &Path) -> Option<PathBuf> {
 impl ProjectStore {
     pub fn open(root: &Path, state_dir: &Path) -> anyhow::Result<Self> {
         let file = state_dir.join(FILE_NAME);
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         let projects: Vec<Project> = match fs::read_to_string(&file) {
             Ok(text) => {
                 let list: Vec<Project> = serde_json::from_str(&text)
                     .with_context(|| format!("invalid {}", file.display()))?;
                 for p in &list {
-                    if !valid_name(&p.name) || !valid_repo(&p.repo) {
+                    let dir_ok = p.dir != root
+                        && p.dir.starts_with(&root)
+                        && p.dir
+                            .components()
+                            .all(|c| !matches!(c, Component::ParentDir | Component::CurDir));
+                    let valid = valid_name(&p.name)
+                        && valid_repo(&p.repo)
+                        && dir_ok
+                        && p.timeout_minutes >= 1
+                        && p.health_url.as_deref().is_none_or(valid_health_url)
+                        && p.env.keys().all(|k| valid_env_key(k));
+                    if !valid {
                         anyhow::bail!("invalid entry {:?} in {}", p.name, file.display());
                     }
                 }
@@ -152,7 +166,7 @@ impl ProjectStore {
         Ok(Self {
             projects: RwLock::new(projects),
             file,
-            root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+            root,
         })
     }
 
@@ -250,6 +264,9 @@ impl ProjectStore {
             && !valid_health_url(url)
         {
             return Err(ProjectError::InvalidHealthUrl);
+        }
+        if input.timeout_minutes == Some(0) {
+            return Err(ProjectError::InvalidTimeout);
         }
         if !input.env.keys().all(|k| valid_env_key(k)) {
             return Err(ProjectError::InvalidEnvKey);
@@ -582,6 +599,80 @@ mod tests {
         .unwrap();
         let err = ProjectStore::open(&e.root, &e.state).err().unwrap();
         assert!(format!("{err:#}").contains("projects.json"));
+    }
+
+    fn open_err_for(e: &Env, entry: &str) -> String {
+        fs::write(e.state.join("projects.json"), format!("[{entry}]")).unwrap();
+        format!("{:#}", ProjectStore::open(&e.root, &e.state).err().unwrap())
+    }
+
+    #[test]
+    fn invalid_dir_outside_root_fails_open_with_path() {
+        let e = env();
+        for dir in ["/etc".to_string(), format!("{}/../x", e.root.display())] {
+            let msg = open_err_for(
+                &e,
+                &format!(
+                    r#"{{"name":"a","repo":"a/b","dir":"{dir}","timeout_minutes":3,"health_url":null,"env":{{}}}}"#
+                ),
+            );
+            assert!(msg.contains("projects.json"), "{dir}: {msg}");
+        }
+    }
+
+    #[test]
+    fn invalid_health_url_fails_open_with_path() {
+        let e = env();
+        let dir = e.root.join("a");
+        let msg = open_err_for(
+            &e,
+            &format!(
+                r#"{{"name":"a","repo":"a/b","dir":"{}","timeout_minutes":3,"health_url":"http://example.com/","env":{{}}}}"#,
+                dir.display()
+            ),
+        );
+        assert!(msg.contains("projects.json"), "{msg}");
+    }
+
+    #[test]
+    fn invalid_env_key_fails_open_with_path() {
+        let e = env();
+        let dir = e.root.join("a");
+        let msg = open_err_for(
+            &e,
+            &format!(
+                r#"{{"name":"a","repo":"a/b","dir":"{}","timeout_minutes":3,"health_url":null,"env":{{"bad":"v"}}}}"#,
+                dir.display()
+            ),
+        );
+        assert!(msg.contains("projects.json"), "{msg}");
+    }
+
+    #[test]
+    fn zero_timeout_rejected() {
+        let e = env();
+        project_dir(&e, "a");
+        let s = store(&e);
+        let mut i = input("a");
+        i.timeout_minutes = Some(0);
+        assert!(matches!(
+            s.add(i.clone()),
+            Err(ProjectError::InvalidTimeout)
+        ));
+        s.add(input("a")).unwrap();
+        assert!(matches!(
+            s.update("a", i),
+            Err(ProjectError::InvalidTimeout)
+        ));
+        let dir = e.root.join("a");
+        let msg = open_err_for(
+            &e,
+            &format!(
+                r#"{{"name":"a","repo":"a/b","dir":"{}","timeout_minutes":0,"health_url":null,"env":{{}}}}"#,
+                dir.display()
+            ),
+        );
+        assert!(msg.contains("projects.json"), "{msg}");
     }
 
     #[test]
