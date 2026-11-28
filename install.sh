@@ -8,21 +8,27 @@ ASSET="geekom-updater-x86_64-unknown-linux-musl.tar.gz"
 
 usage() {
     cat <<'EOF'
-Usage: install.sh [--version vX.Y.Z] [--help]
+Usage: install.sh [--version vX.Y.Z] [--no-restart] [--help]
 
 Installs (or upgrades) geekom-updater as a systemd user service.
   --version vX.Y.Z   install that release instead of the latest one
+  --no-restart       install and daemon-reload, but do not start or restart the service
   --help             show this help
 EOF
 }
 
 version=""
+no_restart=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --version)
             [ $# -ge 2 ] || { echo "--version needs a value" >&2; exit 2; }
             version="$2"
             shift 2
+            ;;
+        --no-restart)
+            no_restart=1
+            shift
             ;;
         --help | -h)
             usage
@@ -204,8 +210,12 @@ else
 fi
 
 if ! grep -q '^admin_password_hash' "$CONFIG"; then
-    echo "Set the admin password for the web page (min 12 characters)."
-    "$BIN" set-password || echo "WARNING: set-password failed; re-run install.sh or '$BIN set-password'." >&2
+    if [ -t 0 ] || (exec </dev/tty) 2>/dev/null; then
+        echo "Set the admin password for the web page (min 12 characters)."
+        "$BIN" set-password || echo "WARNING: set-password failed; re-run install.sh or '$BIN set-password'." >&2
+    else
+        echo "WARNING: no admin password set and no terminal available; run '$BIN set-password' later." >&2
+    fi
 fi
 
 mkdir -p "$UNIT_DIR"
@@ -221,7 +231,9 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 if systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user daemon-reload
-    if systemctl --user is-active --quiet geekom-updater.service; then
+    if [ "$no_restart" -eq 1 ]; then
+        echo "restart skipped (--no-restart)"
+    elif systemctl --user is-active --quiet geekom-updater.service; then
         systemctl --user restart geekom-updater.service
         echo "Service restarted."
     else

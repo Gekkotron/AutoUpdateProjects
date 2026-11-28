@@ -60,6 +60,20 @@ Releases are built by a tag-triggered workflow (`v*`), which attaches
 To rotate the token, edit the token file and run
 `systemctl --user restart geekom-updater`.
 
+## Updating geekom-updater itself
+
+Register the checkout of this repository (a folder under `projects_root`) as a
+project on the admin page, or run `./update.sh` by hand. The script does
+`git pull --ff-only`, then runs `install.sh` (an upgrade: config and token are
+untouched, no prompts). It moves to the **latest GitHub release**, not to
+`main`: merging alone does nothing until a `v*` tag is pushed and the release
+is built. `./update.sh --version vX.Y.Z` pins a release.
+
+When it runs as a job of the service itself, the restart is deferred: the
+script installs with `--no-restart`, then schedules the restart a few seconds
+later with `systemd-run --user` (outside the service's process group), so the
+job is recorded as succeeded before the service restarts.
+
 ## Configuration
 
 `config.example.toml` documents every key: `listen`, `projects_root`,

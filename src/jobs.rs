@@ -376,6 +376,8 @@ async fn run_job(inner: &Arc<Inner>, id: &str) {
     for (k, v) in &project.env {
         cmd.env(k, v);
     }
+    // Set last so a project env entry cannot override it.
+    cmd.env("GEEKOM_UPDATER_JOB", "1");
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return inner.fail(id, &format!("failed to start script: {e}")),
@@ -890,6 +892,23 @@ mod tests {
         let log = r.log_tail(&j.id, 10).unwrap();
         assert!(log.contains("foo=bar"), "{log}");
         assert!(log.contains(&format!("path={}", f.cfg.path)), "{log}");
+    }
+
+    #[tokio::test]
+    async fn job_env_marks_updater_job() {
+        let f = fx(20);
+        add(
+            &f,
+            "a",
+            "echo \"job=$GEEKOM_UPDATER_JOB\"",
+            None,
+            &[("GEEKOM_UPDATER_JOB", "0")],
+        );
+        let r = runner(&f, None, WIN);
+        let j = r.enqueue("a").unwrap();
+        let j = wait_done(&r, &j.id).await;
+        let log = r.log_tail(&j.id, 10).unwrap();
+        assert!(log.contains("job=1"), "{log}");
     }
 
     #[tokio::test]
