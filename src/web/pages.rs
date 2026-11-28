@@ -176,6 +176,12 @@ pub fn form(p: &FormPage) -> Markup {
                 input type="text" id="repo" name="repo" value=(v.repo);
                 label for="folder" { "Folder" }
                 select id="folder" name="folder" {
+                    @let known = p.folders.contains(&v.folder);
+                    @if !known && p.editing.is_some() && !v.folder.is_empty() {
+                        option value=(v.folder) selected { (v.folder) " (missing)" }
+                    } @else if !known {
+                        option value="" disabled selected { "\u{2014} pick a folder \u{2014}" }
+                    }
                     @for f in p.folders { option value=(f) selected[*f == v.folder] { (f) } }
                 }
                 label for="name" { "Name (optional)" }

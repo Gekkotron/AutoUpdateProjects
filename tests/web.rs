@@ -439,3 +439,59 @@ async fn web_disabled_without_hash() {
     assert_eq!(r.status(), StatusCode::OK);
     assert!(r.text().await.unwrap().contains("Web login disabled"));
 }
+
+#[tokio::test]
+async fn edit_missing_folder_does_not_retarget() {
+    let env = env_with(&[("alpha", "echo hi")]).await;
+    make_folder(&env, "Other"); // a valid decoy that would sort first
+    let dir_before = env.state.store.get("alpha").unwrap().dir;
+    std::fs::remove_dir_all(&dir_before).unwrap();
+    let c = logged_in(&env).await;
+    let body = c
+        .get(env.url("/projects/alpha/edit"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("<option value=\"alpha\" selected>alpha (missing)</option>"),
+        "{body}"
+    );
+    let r = post_form(
+        &env,
+        &c,
+        "/projects/alpha",
+        &[
+            ("repo", "owner/alpha"),
+            ("folder", "alpha"),
+            ("name", "alpha"),
+            ("timeout_minutes", "9"),
+            ("health_url", ""),
+            ("env", ""),
+        ],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(env.state.store.get("alpha").unwrap().dir, dir_before);
+}
+
+#[tokio::test]
+async fn new_form_has_disabled_placeholder() {
+    let env = env_with(&[]).await;
+    make_folder(&env, "Aaa");
+    let c = logged_in(&env).await;
+    let body = c
+        .get(env.url("/projects/new"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("<option value=\"\" disabled selected>"),
+        "{body}"
+    );
+}
