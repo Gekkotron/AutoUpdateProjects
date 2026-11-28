@@ -41,10 +41,7 @@ fn main() {
     let result = match cli.command {
         Command::SetPassword { stdin } => set_password(&config_path, stdin),
         Command::Serve => serve(&config_path),
-        Command::Check => {
-            eprintln!("not implemented yet");
-            std::process::exit(2);
-        }
+        Command::Check => check(&config_path),
     };
     if let Err(e) = result {
         eprintln!("error: {e:#}");
@@ -64,6 +61,27 @@ fn serve(config_path: &Path) -> anyhow::Result<()> {
         .enable_all()
         .build()?
         .block_on(geekom_updater::app::serve(cfg))
+}
+
+fn check(config_path: &Path) -> anyhow::Result<()> {
+    let cfg = match geekom_updater::config::ServiceConfig::load(config_path) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            println!("✘ config loaded: {e:#}");
+            std::process::exit(1);
+        }
+    };
+    let report = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(geekom_updater::check::run_check(&cfg));
+    for line in report.render() {
+        println!("{line}");
+    }
+    if !report.ok() {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 fn set_password(config_path: &Path, from_stdin: bool) -> anyhow::Result<()> {
