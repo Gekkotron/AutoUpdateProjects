@@ -82,6 +82,7 @@ pub fn router(state: AppState) -> Router {
                 .nest_service("/mcp", crate::mcp::service(state.clone()))
                 .layer(bearer),
         )
+        .merge(crate::web::routes(state.clone()))
         .with_state(state)
 }
 

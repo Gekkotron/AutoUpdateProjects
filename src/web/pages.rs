@@ -1,0 +1,232 @@
+//! HTML templates. Every dynamic value goes through maud's escaping.
+
+use maud::{DOCTYPE, Markup, html};
+use time::OffsetDateTime;
+use time::macros::format_description;
+
+use crate::api::ProjectView;
+use crate::jobs::{Job, JobState};
+
+const STYLE: &str = "body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:64rem;padding:0 1rem}\
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:middle}\
+form.inline{display:inline}label{display:block;margin:.6rem 0 .2rem}input[type=text],input[type=password],select,textarea{width:100%;max-width:32rem;padding:.3rem}\
+.err{color:#b00020;font-weight:bold}pre{background:#111;color:#eee;padding:1rem;overflow:auto;white-space:pre-wrap}\
+.muted{color:#666}nav a{margin-right:1rem}";
+
+/// Values shown in the add/edit form (also what the user last submitted).
+#[derive(Default, Clone)]
+pub struct FormValues {
+    pub repo: String,
+    pub folder: String,
+    pub name: String,
+    pub timeout_minutes: String,
+    pub health_url: String,
+    pub env: String,
+}
+
+pub fn state_label(s: JobState) -> &'static str {
+    match s {
+        JobState::Queued => "queued",
+        JobState::Running => "running",
+        JobState::Succeeded => "succeeded",
+        JobState::Failed => "failed",
+        JobState::TimedOut => "timed_out",
+    }
+}
+
+pub fn is_active(s: JobState) -> bool {
+    matches!(s, JobState::Queued | JobState::Running)
+}
+
+/// UTC `HH:MM` for today, otherwise `YYYY-MM-DD HH:MM`.
+pub fn fmt_time(t: OffsetDateTime) -> String {
+    let t = t.to_offset(time::UtcOffset::UTC);
+    let fmt = if t.date() == OffsetDateTime::now_utc().date() {
+        format_description!("[hour]:[minute]")
+    } else {
+        format_description!("[year]-[month]-[day] [hour]:[minute]")
+    };
+    t.format(&fmt).unwrap_or_default()
+}
+
+fn short(s: &str) -> String {
+    s.chars().take(7).collect()
+}
+
+fn heads(j: &Job) -> Option<String> {
+    match (&j.head_before, &j.head_after) {
+        (Some(a), Some(b)) => Some(format!("{}\u{2192}{}", short(a), short(b))),
+        _ => None,
+    }
+}
+
+fn job_time(j: &Job) -> OffsetDateTime {
+    j.finished_at.or(j.started_at).unwrap_or(j.queued_at)
+}
+
+fn layout(title: &str, logged_in: bool, body: Markup) -> Markup {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                title { (title) " - geekom-updater" }
+                style { (maud::PreEscaped(STYLE)) }
+            }
+            body {
+                @if logged_in {
+                    nav {
+                        a href="/" { "Projects" }
+                        a href="/projects/new" { "Add project" }
+                        form.inline method="post" action="/logout" { button { "Log out" } }
+                    }
+                }
+                h1 { (title) }
+                (body)
+            }
+        }
+    }
+}
+
+pub fn disabled() -> Markup {
+    layout(
+        "Web login disabled",
+        false,
+        html! { p { "Web login disabled \u{2014} run `geekom-updater set-password`" } },
+    )
+}
+
+pub fn login(error: Option<&str>) -> Markup {
+    layout(
+        "Log in",
+        false,
+        html! {
+            @if let Some(e) = error { p.err { (e) } }
+            form method="post" action="/login" {
+                label for="password" { "Admin password" }
+                input type="password" id="password" name="password" autofocus;
+                p { button { "Log in" } }
+            }
+        },
+    )
+}
+
+pub fn list(views: &[ProjectView]) -> Markup {
+    layout(
+        "Projects",
+        true,
+        html! {
+            @if views.is_empty() { p.muted { "No projects yet." } }
+            table {
+                tr { th { "Name" } th { "Repo" } th { "Folder" } th { "Last update" } th { "Commits" } th { "Actions" } }
+                @for v in views {
+                    @let folder = std::path::Path::new(&v.dir).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    tr {
+                        td { (v.name) }
+                        td { (v.repo) }
+                        td { (folder) }
+                        td {
+                            @if let Some(j) = &v.last_job {
+                                a href={"/projects/" (v.name) "/log?job=" (j.id)} { (state_label(j.state)) }
+                                " " (fmt_time(job_time(j)))
+                            } @else { span.muted { "never" } }
+                        }
+                        td { @if let Some(h) = v.last_job.as_ref().and_then(heads) { (h) } }
+                        td {
+                            form.inline method="post" action={"/projects/" (v.name) "/update"} { button { "Update" } }
+                            " " a href={"/projects/" (v.name) "/log"} { "Log" }
+                            " " a href={"/projects/" (v.name) "/edit"} { "Edit" }
+                            " " form.inline method="post" action={"/projects/" (v.name) "/remove"} { button { "Remove" } }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+pub struct FormPage<'a> {
+    /// `None` for the new-project form, else the project being edited.
+    pub editing: Option<&'a str>,
+    pub values: &'a FormValues,
+    pub folders: &'a [String],
+    /// Detected update script (edit form only).
+    pub script: Option<String>,
+    pub error: Option<&'a str>,
+}
+
+pub fn form(p: &FormPage) -> Markup {
+    let action = match p.editing {
+        Some(n) => format!("/projects/{n}"),
+        None => "/projects".to_string(),
+    };
+    let v = p.values;
+    layout(
+        if p.editing.is_some() {
+            "Edit project"
+        } else {
+            "Add project"
+        },
+        true,
+        html! {
+            @if let Some(e) = p.error { p.err { (e) } }
+            form method="post" action=(action) {
+                label for="repo" { "Repository (owner/name)" }
+                input type="text" id="repo" name="repo" value=(v.repo);
+                label for="folder" { "Folder" }
+                select id="folder" name="folder" {
+                    @for f in p.folders { option value=(f) selected[*f == v.folder] { (f) } }
+                }
+                label for="name" { "Name (optional)" }
+                input type="text" id="name" name="name" value=(v.name);
+                label for="timeout_minutes" { "Timeout in minutes (optional)" }
+                input type="text" id="timeout_minutes" name="timeout_minutes" value=(v.timeout_minutes);
+                label for="health_url" { "Health URL (optional)" }
+                input type="text" id="health_url" name="health_url" value=(v.health_url);
+                label for="env" { "Environment (KEY=value per line)" }
+                textarea id="env" name="env" rows="5" { (v.env) }
+                p.muted {
+                    "Update script: "
+                    @if p.editing.is_some() {
+                        @if let Some(s) = &p.script { "./" (s) " \u{2714}" } @else { "none found" }
+                    } @else { "detected after you pick a folder (checked on save)" }
+                }
+                p { button { "Save" } }
+            }
+        },
+    )
+}
+
+pub fn log(project: &str, job: Option<&Job>, text: &str, history: &[Job]) -> Markup {
+    layout(
+        "Log",
+        true,
+        html! {
+            p { "Project: " a href="/" { (project) } }
+            @if let Some(j) = job {
+                p { "State: " b id="state" { (state_label(j.state)) } " " span.muted { (fmt_time(job_time(j))) } }
+                @if let Some(e) = &j.error { p.err { (e) } }
+                pre id="log" data-url={"/projects/" (project) "/log.txt?job=" (j.id)}
+                    data-active=(is_active(j.state)) { (text) }
+                @if is_active(j.state) {
+                    script { (maud::PreEscaped(POLL_JS)) }
+                }
+            } @else { p.muted { "No job yet." } }
+            h2 { "History" }
+            ul {
+                @for h in history {
+                    li { a href={"/projects/" (project) "/log?job=" (h.id)} { (h.id) } " " (state_label(h.state)) }
+                }
+            }
+        },
+    )
+}
+
+/// Polls the plain-text log while the job is queued/running. Only ever sets
+/// `textContent`, so log output can never inject markup.
+const POLL_JS: &str = "(function(){var pre=document.getElementById('log'),st=document.getElementById('state');\
+function tick(){fetch(pre.dataset.url).then(function(r){var s=r.headers.get('X-Job-State');\
+return r.text().then(function(t){pre.textContent=t;if(s){st.textContent=s;}\
+if(s==='queued'||s==='running'){setTimeout(tick,2000);}});}).catch(function(){setTimeout(tick,2000);});}\
+setTimeout(tick,2000);})();";
