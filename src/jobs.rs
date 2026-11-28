@@ -63,6 +63,7 @@ struct Inner {
     state: Mutex<State>,
     timeout_override: Option<Duration>,
     health_window: Duration,
+    kill_grace: Duration,
 }
 
 #[derive(Clone)]
@@ -163,7 +164,7 @@ impl JobRunner {
     /// Loads history, marks leftover queued/running jobs as interrupted and
     /// spawns the worker. Must be called inside a tokio runtime.
     pub fn start(store: Arc<ProjectStore>, cfg: Arc<ServiceConfig>) -> anyhow::Result<Self> {
-        Self::start_inner(store, cfg, None, HEALTH_WINDOW)
+        Self::start_inner(store, cfg, None, HEALTH_WINDOW, KILL_GRACE)
     }
 
     fn start_inner(
@@ -171,6 +172,7 @@ impl JobRunner {
         cfg: Arc<ServiceConfig>,
         timeout_override: Option<Duration>,
         health_window: Duration,
+        kill_grace: Duration,
     ) -> anyhow::Result<Self> {
         let dir = jobs_dir(&cfg);
         std::fs::create_dir_all(&dir)?;
@@ -182,6 +184,7 @@ impl JobRunner {
             state: Mutex::new(State::default()),
             timeout_override,
             health_window,
+            kill_grace,
         });
 
         for entry in std::fs::read_dir(&dir)? {
@@ -386,9 +389,12 @@ async fn run_job(inner: &Arc<Inner>, id: &str) {
         .unwrap_or_else(|| Duration::from_secs(u64::from(project.timeout_minutes) * 60));
     let status = match tokio::time::timeout(limit, child.wait()).await {
         Ok(Ok(s)) => s,
-        Ok(Err(e)) => return inner.fail(id, &format!("waiting for script failed: {e}")),
+        Ok(Err(e)) => {
+            kill_group(pgid, &mut child, inner.kill_grace).await;
+            return inner.fail(id, &format!("waiting for script failed: {e}"));
+        }
         Err(_) => {
-            kill_group(pgid, &mut child).await;
+            kill_group(pgid, &mut child, inner.kill_grace).await;
             let after = head_after(&dir).await;
             inner.finish(id, JobState::TimedOut, |j| {
                 j.head_after = after;
@@ -450,21 +456,29 @@ async fn head_after(dir: &Path) -> Option<String> {
         .flatten()
 }
 
-/// SIGTERM the group, wait up to the grace period for the script, then
-/// SIGKILL whatever is left in the group.
-async fn kill_group(pgid: Option<nix::unistd::Pid>, child: &mut tokio::process::Child) {
+/// SIGTERM the group, then give every member up to `grace` (measured from the
+/// SIGTERM) to exit on its own, and only then SIGKILL what is left. The grace
+/// period covers the whole group, not just the script leader: a `git` or
+/// `docker` child needs time to clean up (e.g. remove `.git/index.lock`).
+async fn kill_group(
+    pgid: Option<nix::unistd::Pid>,
+    child: &mut tokio::process::Child,
+    grace: Duration,
+) {
+    use nix::errno::Errno;
     use nix::sys::signal::{Signal, killpg};
+    let deadline = tokio::time::Instant::now() + grace;
     if let Some(p) = pgid {
         let _ = killpg(p, Signal::SIGTERM);
     }
-    if tokio::time::timeout(KILL_GRACE, child.wait())
-        .await
-        .is_err()
-    {
+    if tokio::time::timeout(grace, child.wait()).await.is_err() {
         let _ = child.start_kill();
         let _ = child.wait().await;
     }
     if let Some(p) = pgid {
+        while killpg(p, None) != Err(Errno::ESRCH) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         let _ = killpg(p, Signal::SIGKILL);
     }
 }
@@ -575,7 +589,7 @@ mod tests {
     }
 
     fn runner(f: &Fx, timeout: Option<Duration>, window: Duration) -> JobRunner {
-        JobRunner::start_inner(f.store.clone(), f.cfg.clone(), timeout, window).unwrap()
+        JobRunner::start_inner(f.store.clone(), f.cfg.clone(), timeout, window, KILL_GRACE).unwrap()
     }
 
     async fn wait_done(r: &JobRunner, id: &str) -> Job {
@@ -644,11 +658,21 @@ mod tests {
         // Generous limit: script start-up can be slow under parallel test load,
         // so the timeout is 3 s rather than 1 s to make sure the script ran.
         assert!(start.elapsed() < Duration::from_secs(8));
-        let pid: i32 = std::fs::read_to_string(dir.join("child.pid"))
-            .unwrap()
+        let mut pid_text = None;
+        for _ in 0..100 {
+            if let Ok(t) = std::fs::read_to_string(dir.join("child.pid"))
+                && t.ends_with('\n')
+            {
+                pid_text = Some(t);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let pid: i32 = pid_text
+            .expect("script never wrote child.pid within 5 s")
             .trim()
             .parse()
-            .unwrap();
+            .expect("child.pid is not a number");
         let mut gone = false;
         for _ in 0..40 {
             if nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
@@ -660,6 +684,36 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(gone, "grandchild still alive");
+    }
+
+    #[tokio::test]
+    async fn sigterm_grace_before_sigkill() {
+        let f = fx(20);
+        let dir = add(
+            &f,
+            "a",
+            "sh -c 'trap \"sleep 1; echo graceful > done.txt; exit 0\" TERM; while :; do sleep 0.1; done' &\nwait",
+            None,
+            &[],
+        );
+        let r = JobRunner::start_inner(
+            f.store.clone(),
+            f.cfg.clone(),
+            Some(Duration::from_secs(3)),
+            WIN,
+            Duration::from_secs(8),
+        )
+        .unwrap();
+        let j = r.enqueue("a").unwrap();
+        let j = wait_done(&r, &j.id).await;
+        assert_eq!(j.state, JobState::TimedOut, "{j:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("done.txt"))
+                .ok()
+                .as_deref(),
+            Some("graceful\n"),
+            "grandchild was killed before finishing its SIGTERM handler"
+        );
     }
 
     #[tokio::test]
@@ -928,7 +982,7 @@ mod tests {
         )
         .unwrap();
         let store = Arc::new(ProjectStore::open(&f.root, &f.state).unwrap());
-        let r = JobRunner::start_inner(store, f.cfg.clone(), None, WIN).unwrap();
+        let r = JobRunner::start_inner(store, f.cfg.clone(), None, WIN, KILL_GRACE).unwrap();
         let j = r.enqueue("sneaky").unwrap();
         let j = wait_done(&r, &j.id).await;
         assert_eq!(j.state, JobState::Failed);
