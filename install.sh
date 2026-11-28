@@ -57,7 +57,7 @@ if [ "$(uname -sm)" != "Linux x86_64" ]; then
     exit 1
 fi
 
-for tool in curl tar sha256sum systemctl; do
+for tool in tar sha256sum systemctl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
 
@@ -70,18 +70,69 @@ STATE_DIR="$HOME/.local/state/geekom-updater"
 UNIT_DIR="$HOME/.config/systemd/user"
 UNIT="$UNIT_DIR/geekom-updater.service"
 
-if [ -n "$version" ]; then
-    base="https://github.com/$REPO/releases/download/$version"
-else
-    base="https://github.com/$REPO/releases/latest/download"
-fi
-
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# The repository is private: fetch the release assets with an authenticated
+# gh, or with GITHUB_TOKEN through the REST API. Nothing here ever prints the
+# token or puts it on a command line.
+api_get() { # api_get <url> <accept> <output file>; token goes through --config, not argv
+    curl -fsSL --connect-timeout 20 --max-time 600 \
+        --config <(printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN") \
+        -H "Accept: $2" -o "$3" "$1"
+}
+
+json_asset_id() { # json_asset_id <release json file> <asset name> -> echoes the asset id
+    if command -v jq >/dev/null 2>&1; then
+        jq -r --arg n "$2" '.assets[] | select(.name == $n) | .id' "$1"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -I -c '
+import json, sys
+for a in json.load(open(sys.argv[1])).get("assets", []):
+    if a.get("name") == sys.argv[2]:
+        print(a["id"])
+        break
+' "$1" "$2"
+    else
+        echo "Need jq or python3 to read the GitHub API response." >&2
+        return 1
+    fi
+}
+
+download_assets() {
+    if command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
+        gh release download ${version:+"$version"} --repo "$REPO" \
+            --pattern "$ASSET" --pattern "$ASSET.sha256" --dir "$tmp"
+    elif [ -n "${GITHUB_TOKEN:-}" ]; then
+        command -v curl >/dev/null 2>&1 || { echo "Missing required tool: curl" >&2; return 1; }
+        if ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+            echo "Need jq or python3 to read the GitHub API response." >&2
+            return 1
+        fi
+        local url="https://api.github.com/repos/$REPO/releases/latest"
+        [ -z "$version" ] || url="https://api.github.com/repos/$REPO/releases/tags/$version"
+        api_get "$url" "application/vnd.github+json" "$tmp/release.json" \
+            || { echo "Could not read the release metadata (check the token and --version)." >&2; return 1; }
+        local name id
+        for name in "$ASSET" "$ASSET.sha256"; do
+            id="$(json_asset_id "$tmp/release.json" "$name")" || return 1
+            [ -n "$id" ] || { echo "Release has no asset named $name." >&2; return 1; }
+            api_get "https://api.github.com/repos/$REPO/releases/assets/$id" \
+                "application/octet-stream" "$tmp/$name" \
+                || { echo "Download of $name failed." >&2; return 1; }
+        done
+    else
+        cat >&2 <<EOF
+Cannot download the release: $REPO is a private repository.
+Run 'gh auth login' once as the user that runs the service (or set GITHUB_TOKEN
+to a token that can read the repository's releases), then run this script again.
+EOF
+        return 1
+    fi
+}
+
 echo "Downloading $ASSET ${version:+($version)}..."
-curl -fsSL -o "$tmp/$ASSET" "$base/$ASSET"
-curl -fsSL -o "$tmp/$ASSET.sha256" "$base/$ASSET.sha256"
+download_assets || { echo "Download failed." >&2; exit 1; }
 (cd "$tmp" && sha256sum -c "$ASSET.sha256")
 tar -C "$tmp" -xzf "$tmp/$ASSET" geekom-updater
 
