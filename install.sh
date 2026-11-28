@@ -149,9 +149,29 @@ ask() { # ask <prompt> <default> -> echoes the answer
     echo "${answer:-$2}"
 }
 
-if [ ! -f "$CONFIG" ]; then
-    mkdir -p "$CONFIG_DIR" "$STATE_DIR"
+mkdir -p "$CONFIG_DIR" "$STATE_DIR"
+chmod 700 "$CONFIG_DIR"
 
+# Each first-install step is idempotent on its own, so a re-run after a
+# partial failure completes what is missing. Token first, config last.
+if [ ! -s "$TOKEN_FILE" ]; then
+    token_tmp="$(umask 077; mktemp "$CONFIG_DIR/.token.XXXXXX")"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex 32 > "$token_tmp"
+    else
+        od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$token_tmp"
+    fi
+    if [ "$(wc -c < "$token_tmp")" -lt 32 ]; then
+        rm -f "$token_tmp"
+        echo "Failed to generate a token." >&2
+        exit 1
+    fi
+    chmod 600 "$token_tmp"
+    mv -f "$token_tmp" "$TOKEN_FILE"
+    echo "Wrote $TOKEN_FILE"
+fi
+
+if [ ! -f "$CONFIG" ]; then
     default_listen="<tailscale-ip>:7878"
     if command -v tailscale >/dev/null 2>&1; then
         ts_ip="$(tailscale ip -4 2>/dev/null | head -1 || true)"
@@ -175,42 +195,51 @@ if [ ! -f "$CONFIG" ]; then
     content="${content//<projects-root>/$projects_root}"
     content="${content//<token-file>/$TOKEN_FILE}"
     content="${content//<state-dir>/$STATE_DIR}"
-    (umask 077; printf '%s\n' "$content" > "$CONFIG")
+    config_tmp="$(umask 077; mktemp "$CONFIG_DIR/.config.XXXXXX")"
+    printf '%s\n' "$content" > "$config_tmp"
+    mv -f "$config_tmp" "$CONFIG"
     echo "Wrote $CONFIG"
-
-    if [ ! -f "$TOKEN_FILE" ]; then
-        (
-            umask 077
-            if command -v openssl >/dev/null 2>&1; then
-                openssl rand -hex 32 > "$TOKEN_FILE"
-            else
-                head -c 32 /dev/urandom | xxd -p -c 64 > "$TOKEN_FILE"
-            fi
-        )
-        chmod 600 "$TOKEN_FILE"
-        echo "Wrote $TOKEN_FILE"
-    fi
-
-    echo "Set the admin password for the web page (min 12 characters)."
-    "$BIN" set-password || echo "WARNING: set-password failed; run '$BIN set-password' later." >&2
 else
     echo "Existing config found at $CONFIG: left untouched."
+fi
+
+if ! grep -q '^admin_password_hash' "$CONFIG"; then
+    echo "Set the admin password for the web page (min 12 characters)."
+    "$BIN" set-password || echo "WARNING: set-password failed; re-run install.sh or '$BIN set-password'." >&2
 fi
 
 mkdir -p "$UNIT_DIR"
 unit_file > "$UNIT.new"
 mv -f "$UNIT.new" "$UNIT"
-systemctl --user daemon-reload
-if systemctl --user is-active --quiet geekom-updater.service; then
-    systemctl --user restart geekom-updater.service
-    echo "Service restarted."
-else
-    systemctl --user enable --now geekom-updater.service
-    echo "Service enabled and started."
-fi
 
 loginctl enable-linger "$USER" \
     || echo "WARNING: 'loginctl enable-linger' failed; the service may stop when you log out." >&2
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    export XDG_RUNTIME_DIR
+fi
+if systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user daemon-reload
+    if systemctl --user is-active --quiet geekom-updater.service; then
+        systemctl --user restart geekom-updater.service
+        echo "Service restarted."
+    else
+        systemctl --user enable --now geekom-updater.service
+        echo "Service enabled and started."
+    fi
+else
+    cat >&2 <<EOF
+
+The systemd user bus is not reachable from this session (su, sudo -u, or an
+SSH session without a user manager). The binary, config and unit are installed.
+Log in directly as $USER (or reconnect) and run:
+  systemctl --user daemon-reload
+  systemctl --user enable --now geekom-updater.service
+  $BIN check
+EOF
+    exit 0
+fi
 
 echo
 echo "Running: geekom-updater check"

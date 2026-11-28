@@ -131,8 +131,11 @@ Get the token from whoever runs the server; never paste it in a chat.
 After merging a batch of pull requests, follow these steps exactly:
 
 1. Call `list_projects` and map each merged repository to a project name via
-   the `repo` field.
-2. Call `update_project` once per affected project.
+   the `repo` field. A merged repository with no matching project is skipped
+   and mentioned in the report.
+2. Call `update_project` once per affected project. If it returns an error,
+   report it and continue with the other projects. If an update is already
+   queued or running, the existing job is returned as-is: poll that job.
 3. Poll `get_job` about every 10 seconds until the state is `succeeded`,
    `failed` or `timed_out`.
 4. Report, per project: the state, HEAD before and after, the health result,
@@ -144,8 +147,10 @@ After merging a batch of pull requests, follow these steps exactly:
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-CI also fails the build if hostnames, IP addresses, tokens or real home paths
-are committed. Use placeholders such as `<tailscale-ip>` and `<user>`.
+CI also fails the build if tracked files contain private IPv4 ranges (the
+192.168 and 10.x blocks), Tailscale or home-server hostnames, or absolute home
+folder paths for Linux or macOS users. It does not scan for tokens, so never commit one. Use
+placeholders such as `<tailscale-ip>` and `<user>`.
 
 ## License
 
