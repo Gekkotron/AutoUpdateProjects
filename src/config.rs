@@ -130,6 +130,7 @@ mod tests {
             .replace("<tailscale-ip>", "127.0.0.1")
             .replace("<projects-root>", root.to_str().unwrap())
             .replace("<token-file>", token.to_str().unwrap())
+            .replace("# admin_password_hash", "admin_password_hash")
             .replace("<password-hash>", "hash-value")
             .replace("<state-dir>", state.to_str().unwrap());
         let cfg = ServiceConfig::load(&write_cfg(&dir, &example)).unwrap();
@@ -139,7 +140,7 @@ mod tests {
         assert_eq!(cfg.admin_password_hash.as_deref(), Some("hash-value"));
         assert_eq!(cfg.state_dir, state);
         assert!(state.is_dir());
-        assert_eq!(cfg.keep_jobs, 30);
+        assert_eq!(cfg.keep_jobs, 20);
         assert_eq!(cfg.path, expand_path_list(DEFAULT_PATH));
     }
 

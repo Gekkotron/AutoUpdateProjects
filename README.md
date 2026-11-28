@@ -1,0 +1,152 @@
+# geekom-updater
+
+Gekkotron's small Rust service for a home Linux server. It runs per-project
+update scripts (`update.sh`, or `tools/update.sh`) that already live in each
+project's folder, and exposes that through:
+
+- a REST API and an MCP endpoint (bearer token), so Claude can update a project
+  right after a merge;
+- a tiny admin web page (admin password), to see projects, start updates, read
+  logs, and add, edit or remove projects.
+
+It is meant to listen on a Tailscale address only.
+
+## Security model
+
+- **Two credentials, two scopes.**
+  - The **bearer token** (Claude, `curl`) can list projects, start an update and
+    read a job. It can never change the project list: every add/edit/remove
+    route answers 401/403 to a token.
+  - The **admin password** (web page only) can do all of that plus add, edit and
+    remove projects. It is stored as an argon2id hash.
+- **Root containment.** A project folder must be a direct child of
+  `projects_root` (symlink escapes are rejected).
+- **Fixed script names.** Only `update.sh`, then `tools/update.sh`, relative to
+  the project folder and executable, can ever run. There is no configurable
+  command, and nothing from an HTTP request becomes part of a command line or a
+  path except a project name looked up in the store.
+- **Network.** Bind to the Tailscale address, not `0.0.0.0`. There is no TLS in
+  the process: the tailnet encrypts the traffic. Only `GET /healthz` and the
+  login page are open.
+
+## Install and upgrade
+
+On the server, as a normal user (not root), Linux x86_64 only:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Gekkotron/AutoUpdateProjects/main/install.sh -o install.sh
+bash install.sh            # or: bash install.sh --version vX.Y.Z
+```
+
+If you cloned the repository, run `bash install.sh` from it instead.
+
+The script:
+
+1. downloads the static release binary and verifies its SHA-256 checksum;
+2. installs it atomically to `~/.local/bin/geekom-updater`;
+3. on **first install only**, asks for `listen` and `projects_root`, writes
+   `~/.config/geekom-updater/config.toml` and a random token file next to it
+   (mode 600), then runs `geekom-updater set-password`;
+4. installs and starts the systemd user unit
+   `~/.config/systemd/user/geekom-updater.service` (restarts it on upgrade) and
+   runs `loginctl enable-linger` so it survives logout;
+5. runs `geekom-updater check` and prints the `claude mcp add` command. The
+   token is never printed.
+
+**To upgrade, run `install.sh` again.** The config and token are never touched.
+Releases are built by a tag-triggered workflow (`v*`), which attaches
+`geekom-updater-x86_64-unknown-linux-musl.tar.gz` and its `.sha256` file.
+
+To rotate the token, edit the token file and run
+`systemctl --user restart geekom-updater`.
+
+## Configuration
+
+`config.example.toml` documents every key: `listen`, `projects_root`,
+`token_file`, `admin_password_hash`, `state_dir`, `keep_jobs` (per project) and
+`path`. Pass another file with `geekom-updater --config <path> ...`.
+
+## Commands
+
+```text
+geekom-updater [--config <path>] serve
+geekom-updater [--config <path>] check
+geekom-updater [--config <path>] set-password [--stdin]
+```
+
+- `serve` runs the service.
+- `check` validates the config and the project list, then for each project
+  checks the folder, an update script, `git fetch --dry-run` and `docker info`.
+  It prints a line per check (a tick, a cross or `!`) and exits 1 on failure.
+  Run it as the service user after install.
+- `set-password` asks twice (or reads one line with `--stdin`). Minimum 12
+  characters. It sets or replaces `admin_password_hash` in the config and keeps
+  its comments. Restart the service afterwards.
+
+## Adding a project on the admin page
+
+Open `http://<tailscale-host>:<port>/`, log in with the admin password, and
+use the add form:
+
+- **Name**: `^[a-z0-9-]{1,40}$`.
+- **Folder**: a direct child of `projects_root`.
+- **Repository**: `owner/name` (this is how Claude maps a merged repo to a
+  project).
+
+The update script is detected automatically (`update.sh`, then
+`tools/update.sh`). The page also starts updates and shows job logs.
+
+## REST reference
+
+All routes except `/healthz` need `Authorization: Bearer <token>`.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/projects` | Projects with `name`, `repo`, `dir`, `script`, `head`, `last_job`. |
+| `POST /api/projects/{name}/update` | `202` with a Job (`id`, `state`, ...). |
+| `GET /api/jobs/{id}?tail=N` | The Job plus `log_tail`. `tail` is 1..=2000, default 100. |
+| `GET /healthz` | Open, no data. |
+
+A Job has `state` (`queued`, `running`, `succeeded`, `failed`, `timed_out`),
+`head_before`, `head_after`, `health`, `exit_code` and `error`.
+
+```sh
+curl -H "Authorization: Bearer $(cat <token-file>)" http://<tailscale-host>:<port>/api/projects
+```
+
+## MCP setup
+
+The endpoint is `/mcp` (Streamable HTTP, stateless, JSON responses, same bearer
+token). Tools: `list_projects`, `update_project {project}`,
+`get_job {job_id, tail_lines?}`. On the machine running Claude Code:
+
+```sh
+claude mcp add --scope user --transport http geekom http://<tailscale-host>:7878/mcp --header "Authorization: Bearer <token>"
+```
+
+Get the token from whoever runs the server; never paste it in a chat.
+
+## Claude's post-merge routine
+
+After merging a batch of pull requests, follow these steps exactly:
+
+1. Call `list_projects` and map each merged repository to a project name via
+   the `repo` field.
+2. Call `update_project` once per affected project.
+3. Poll `get_job` about every 10 seconds until the state is `succeeded`,
+   `failed` or `timed_out`.
+4. Report, per project: the state, HEAD before and after, the health result,
+   and, on failure, the log tail.
+
+## Development
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+CI also fails the build if hostnames, IP addresses, tokens or real home paths
+are committed. Use placeholders such as `<tailscale-ip>` and `<user>`.
+
+## License
+
+MIT, copyright Gekkotron.

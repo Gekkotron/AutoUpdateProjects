@@ -1,23 +1,29 @@
 # geekom-updater service configuration.
-# Replace the <placeholders> before use.
+# Replace the <placeholders> before use. install.sh does this on first install.
 
 # Address to bind, e.g. the Tailscale interface address and port.
+# Never use 0.0.0.0: the service has no TLS and relies on the tailnet.
 listen = "<tailscale-ip>:7878"
 
-# Folder that contains every project folder. Must exist.
+# Folder that contains every project folder. Must exist. Projects added on the
+# admin page must be direct children of this folder.
 projects_root = "<projects-root>"
 
-# File holding the bearer token (at least 32 characters).
+# File holding the bearer token (at least 32 characters). Rotate by editing it
+# and running: systemctl --user restart geekom-updater
 token_file = "<token-file>"
 
-# Argon2/bcrypt hash of the admin password. Omit to disable web login.
-admin_password_hash = "<password-hash>"
+# argon2id hash of the admin password. Do not write it by hand: run
+#   geekom-updater set-password
+# which appends or replaces this key (comments are kept). Without it, web
+# login is disabled; the bearer token still works for REST and MCP.
+# admin_password_hash = "<password-hash>"
 
 # Where jobs and projects.json are stored. Created if missing.
 state_dir = "<state-dir>"
 
-# Number of finished jobs to keep.
-keep_jobs = 30
+# Number of finished jobs to keep, per project.
+keep_jobs = 20
 
 # PATH given to update scripts. "~" is expanded per segment.
 path = "~/.local/bin:/usr/local/bin:/usr/bin:/bin"

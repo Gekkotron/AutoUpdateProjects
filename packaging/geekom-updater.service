@@ -1,0 +1,14 @@
+[Unit]
+Description=geekom-updater (runs allowlisted project update scripts)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/geekom-updater serve
+Environment=RUST_LOG=info
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
