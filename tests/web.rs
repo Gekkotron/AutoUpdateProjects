@@ -159,6 +159,32 @@ async fn login_then_list_shows_projects() {
 }
 
 #[tokio::test]
+async fn footer_shows_version_only_when_logged_in() {
+    let footer = format!("geekom-updater v{}", env!("CARGO_PKG_VERSION"));
+    let env = env_with(&[]).await;
+    let login_page = web_client()
+        .get(env.url("/login"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!login_page.contains(&footer), "{login_page}");
+    let c = logged_in(&env).await;
+    let body = c
+        .get(env.url("/"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("<footer"), "{body}");
+    assert!(body.contains(&footer), "{body}");
+}
+
+#[tokio::test]
 async fn session_cookie_flags() {
     let env = env_with(&[]).await;
     let r = post_form(&env, &web_client(), "/login", &[("password", PW)]).await;
