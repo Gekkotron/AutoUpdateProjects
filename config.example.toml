@@ -1,9 +1,10 @@
 # geekom-updater service configuration.
 # Replace the <placeholders> before use. install.sh does this on first install.
 
-# Address to bind, e.g. the Tailscale interface address and port.
-# Never use 0.0.0.0: the service has no TLS and relies on the tailnet.
-listen = "<tailscale-ip>:7878"
+# Address to bind: the server's LAN address and a port. Reserve that address
+# in the router's DHCP settings. Never use 0.0.0.0 (refused), and never forward
+# the port: there is no TLS, so keep the service on a trusted home network.
+listen = "<server-lan-ip>:7878"
 
 # Folder that contains every project folder. Must exist. Projects added on the
 # admin page must be direct children of this folder.

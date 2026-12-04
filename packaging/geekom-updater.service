@@ -1,6 +1,6 @@
 [Unit]
 Description=geekom-updater (runs allowlisted project update scripts)
-After=network-online.target tailscaled.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]

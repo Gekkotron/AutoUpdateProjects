@@ -157,16 +157,44 @@ curl -H "Authorization: Bearer $(cat <token-file>)" http://<server-lan-ip>:<port
 
 ## MCP setup
 
-The endpoint is `/mcp` (Streamable HTTP, stateless, JSON responses, same bearer
-token). Tools: `list_projects`, `update_project {project}`,
-`get_job {job_id, tail_lines?}`. On the machine running Claude Code:
+The endpoint is `/mcp`: MCP over Streamable HTTP, stateless (no session),
+with JSON replies. It needs the same bearer token as the REST API; without it,
+the reply is `401`. The server is named `geekom-updater` and tells the client
+how to use it: list the projects, start an update, then poll the job until it
+ends.
+
+### Add it to Claude Code
+
+On the machine running Claude Code, on the same network as the server:
 
 ```sh
 claude mcp add --scope user --transport http geekom http://<server-lan-ip>:7878/mcp --header "Authorization: Bearer <token>"
 ```
 
 See [Getting the token](#getting-the-token) for how to fill in `<token>`
-without pasting it in a chat.
+without pasting it in a chat. `--scope user` makes the tools available in every
+project.
+
+Check it with `claude mcp list`: `geekom` should show as connected. A Claude
+Code session started before the `add` does not see the tools; start a new one.
+
+The server is reachable only from its LAN, so the Claude phone and web apps
+cannot use it.
+
+### Tools
+
+The tools reply with the same JSON as the [REST routes](#rest-reference).
+
+| Tool | Arguments | Reply |
+| --- | --- | --- |
+| `list_projects` | none | The projects, as `GET /api/projects`. Map a merged repository to a project with `repo`. |
+| `update_project` | `project`: a name from `list_projects` | A Job, returned at once. If an update of that project is already queued or running, that job is returned. |
+| `get_job` | `job_id`: from `update_project`; `tail_lines` (optional): log lines, default 100, max 2000 | The Job plus `log_tail`, as `GET /api/jobs/{id}`. |
+
+An unknown project or job is a tool error (`unknown project: <name>`,
+`unknown job: <id>`), not a protocol error, so Claude reads the message and
+carries on. The tools cannot add, edit or remove projects: that stays on the
+admin page.
 
 ## Getting the token
 

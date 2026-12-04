@@ -135,7 +135,7 @@ mod tests {
         let token = dir.path().join("token");
         let state = dir.path().join("state");
         let example = include_str!("../config.example.toml")
-            .replace("<tailscale-ip>", "127.0.0.1")
+            .replace("<server-lan-ip>", "127.0.0.1")
             .replace("<projects-root>", root.to_str().unwrap())
             .replace("<token-file>", token.to_str().unwrap())
             .replace("# admin_password_hash", "admin_password_hash")
