@@ -149,9 +149,10 @@ config_template() {
 # geekom-updater service configuration.
 # Replace the <placeholders> before use. install.sh does this on first install.
 
-# Address to bind, e.g. the Tailscale interface address and port.
-# Never use 0.0.0.0: the service has no TLS and relies on the tailnet.
-listen = "<tailscale-ip>:7878"
+# Address to bind: the server's LAN address and a port. Reserve that address
+# in the router's DHCP settings. Never use 0.0.0.0 (refused), and never forward
+# the port: there is no TLS, so keep the service on a trusted home network.
+listen = "<server-lan-ip>:7878"
 
 # Folder that contains every project folder. Must exist. Projects added on the
 # admin page must be direct children of this folder.
@@ -182,7 +183,7 @@ unit_file() {
     cat <<'EOF'
 [Unit]
 Description=geekom-updater (runs allowlisted project update scripts)
-After=network-online.target tailscaled.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -229,10 +230,11 @@ if [ ! -s "$TOKEN_FILE" ]; then
 fi
 
 if [ ! -f "$CONFIG" ]; then
-    default_listen="<tailscale-ip>:7878"
-    if command -v tailscale >/dev/null 2>&1; then
-        ts_ip="$(tailscale ip -4 2>/dev/null | head -1 || true)"
-        [ -n "$ts_ip" ] && default_listen="$ts_ip:7878"
+    default_listen="<server-lan-ip>:7878"
+    if command -v ip >/dev/null 2>&1; then
+        # The source address of the default route is this machine's LAN address.
+        lan_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1 || true)"
+        [ -n "$lan_ip" ] && default_listen="$lan_ip:7878"
     fi
     listen="$(ask "Listen address (host:port)" "$default_listen")"
     projects_root="$(ask "Projects root folder (absolute path)" "$HOME/projects")"
@@ -248,7 +250,7 @@ if [ ! -f "$CONFIG" ]; then
     esac
 
     content="$(config_template)"
-    content="${content//\"<tailscale-ip>:7878\"/\"$listen\"}"
+    content="${content//\"<server-lan-ip>:7878\"/\"$listen\"}"
     content="${content//<projects-root>/$projects_root}"
     content="${content//<token-file>/$TOKEN_FILE}"
     content="${content//<state-dir>/$STATE_DIR}"
@@ -313,6 +315,6 @@ echo "Running: geekom-updater check"
 port="$(sed -n 's/^listen *= *"[^"]*:\([0-9][0-9]*\)".*/\1/p' "$CONFIG" | head -1)"
 echo
 echo "Done. Add the server to Claude Code on your own machine:"
-echo "  claude mcp add --scope user --transport http geekom http://<this-host>:${port:-7878}/mcp --header \"Authorization: Bearer <token>\""
-echo "Replace <this-host> with this machine's tailnet name, and <token> with the contents of:"
+echo "  claude mcp add --scope user --transport http geekom http://<server-lan-ip>:${port:-7878}/mcp --header \"Authorization: Bearer <token>\""
+echo "Replace <server-lan-ip> with the address in listen above, and <token> with the contents of:"
 echo "  $TOKEN_FILE"

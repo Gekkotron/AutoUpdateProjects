@@ -115,7 +115,7 @@ impl ServerHandler for UpdaterMcp {
 
 /// The `/mcp` service: stateless, JSON responses. Bearer auth is applied by the router.
 pub fn service(state: AppState) -> StreamableHttpService<UpdaterMcp, NeverSessionManager> {
-    // Host validation is disabled: the service is reached by tailnet address, and
+    // Host validation is disabled: the service is reached by its LAN address, and
     // every request is already bearer-authenticated.
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
