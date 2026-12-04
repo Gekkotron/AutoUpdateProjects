@@ -11,7 +11,8 @@ const STYLE: &str = "body{font-family:system-ui,sans-serif;margin:2rem auto;max-
 table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:middle}\
 form.inline{display:inline}label{display:block;margin:.6rem 0 .2rem}input[type=text],input[type=password],select,textarea{width:100%;max-width:32rem;padding:.3rem}\
 .err{color:#b00020;font-weight:bold}pre{background:#111;color:#eee;padding:1rem;overflow:auto;white-space:pre-wrap}\
-.muted{color:#666}nav a{margin-right:1rem}";
+.muted{color:#666}nav a{margin-right:1rem}\
+footer{margin-top:3rem;padding-top:.6rem;border-top:1px solid #ccc;font-size:.85rem;color:#666}";
 
 /// Values shown in the add/edit form (also what the user last submitted).
 #[derive(Default, Clone)]
@@ -84,6 +85,10 @@ fn layout(title: &str, logged_in: bool, body: Markup) -> Markup {
                 }
                 h1 { (title) }
                 (body)
+                // Logged-in pages only, so the login page doesn't tell the LAN the version.
+                @if logged_in {
+                    footer { "geekom-updater v" (env!("CARGO_PKG_VERSION")) }
+                }
             }
         }
     }
