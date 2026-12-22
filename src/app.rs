@@ -16,6 +16,7 @@ use axum::{
 use tokio::net::TcpListener;
 
 use crate::auth::{LoginLimiter, SessionStore, token_matches};
+use crate::autoupdate::SettingsStore;
 use crate::config::ServiceConfig;
 use crate::jobs::JobRunner;
 use crate::projects::ProjectStore;
@@ -36,6 +37,7 @@ pub struct AppState {
     pub sessions: Arc<SessionStore>,
     pub limiter: Arc<LoginLimiter>,
     pub upstream: Arc<UpstreamCache>,
+    pub settings: Arc<SettingsStore>,
 }
 
 /// Build the shared state: open the store, start the job runner and the
@@ -46,7 +48,14 @@ pub fn build_state(cfg: ServiceConfig) -> anyhow::Result<AppState> {
     let runner = JobRunner::start(store.clone(), cfg.clone())?;
     let token = cfg.read_token()?;
     let upstream = Arc::new(UpstreamCache::default());
-    spawn_refresher(store.clone(), runner.clone(), cfg.clone(), upstream.clone());
+    let settings = Arc::new(SettingsStore::open(&cfg.state_dir)?);
+    spawn_refresher(
+        store.clone(),
+        runner.clone(),
+        cfg.clone(),
+        upstream.clone(),
+        settings.clone(),
+    );
     Ok(AppState {
         cfg,
         store,
@@ -55,6 +64,7 @@ pub fn build_state(cfg: ServiceConfig) -> anyhow::Result<AppState> {
         sessions: Arc::new(SessionStore::new(SESSION_TTL)),
         limiter: Arc::new(LoginLimiter::new(LOGIN_MAX_FAILURES, LOGIN_WINDOW)),
         upstream,
+        settings,
     })
 }
 

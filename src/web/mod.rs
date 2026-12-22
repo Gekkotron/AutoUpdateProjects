@@ -20,6 +20,7 @@ use serde::Deserialize;
 use crate::api::{enqueue_all, project_views};
 use crate::app::AppState;
 use crate::auth::verify_password;
+use crate::autoupdate::{AutoUpdate, TimeOfDay};
 use crate::projects::{ProjectInput, detect_update_script};
 use pages::{FormPage, FormValues};
 
@@ -44,6 +45,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/projects/{name}/update", post(update))
         .route("/update-all", post(update_all))
         .route("/check-updates", post(check_updates))
+        .route("/settings/auto-update", post(set_auto_update))
         .route("/projects/{name}/log", get(log_page))
         .route("/projects/{name}/log.txt", get(log_txt))
         .layer(middleware::from_fn_with_state(state, guard))
@@ -145,10 +147,51 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     ([set_cookie("", 0)], Redirect::to("/login")).into_response()
 }
 
-async fn list(State(state): State<AppState>) -> Response {
+/// The project list, as a 422 when it carries a settings `error`.
+async fn render_list(state: AppState, error: Option<String>) -> Response {
+    let default = state.settings.get().auto_update;
     match tokio::task::spawn_blocking(move || project_views(&state)).await {
-        Ok(views) => pages::list(&views).into_response(),
+        Ok(views) => {
+            let status = match error {
+                Some(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                None => StatusCode::OK,
+            };
+            (status, pages::list(&views, default, error.as_deref())).into_response()
+        }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn list(State(state): State<AppState>) -> Response {
+    render_list(state, None).await
+}
+
+#[derive(Deserialize)]
+struct SettingsForm {
+    #[serde(default)]
+    auto_update: String,
+    #[serde(default)]
+    auto_update_at: String,
+}
+
+/// The mode chosen in a form. `at` only matters for "daily".
+fn parse_mode(mode: &str, at: &str) -> Result<AutoUpdate, String> {
+    match mode {
+        "off" => Ok(AutoUpdate::Off),
+        "new_commits" => Ok(AutoUpdate::OnNewCommits),
+        "daily" => TimeOfDay::parse(at.trim())
+            .map(|at| AutoUpdate::Daily { at })
+            .ok_or_else(|| "auto-update time must be HH:MM".to_string()),
+        _ => Err("unknown auto-update mode".to_string()),
+    }
+}
+
+async fn set_auto_update(State(state): State<AppState>, Form(f): Form<SettingsForm>) -> Response {
+    let result = parse_mode(&f.auto_update, &f.auto_update_at)
+        .and_then(|mode| state.settings.set_auto_update(mode));
+    match result {
+        Ok(()) => Redirect::to("/").into_response(),
+        Err(e) => render_list(state, Some(e)).await,
     }
 }
 
@@ -166,6 +209,10 @@ struct ProjectForm {
     health_url: String,
     #[serde(default)]
     env: String,
+    #[serde(default)]
+    auto_update: String,
+    #[serde(default)]
+    auto_update_at: String,
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -201,6 +248,10 @@ impl ProjectForm {
             timeout_minutes,
             health_url: non_empty(&self.health_url),
             env: parse_env(&self.env)?,
+            auto_update: match self.auto_update.as_str() {
+                "" | "default" => None,
+                mode => Some(parse_mode(mode, &self.auto_update_at)?),
+            },
         })
     }
 
@@ -212,6 +263,8 @@ impl ProjectForm {
             timeout_minutes: self.timeout_minutes.clone(),
             health_url: self.health_url.clone(),
             env: self.env.clone(),
+            auto_update: self.auto_update.clone(),
+            auto_update_at: self.auto_update_at.clone(),
         }
     }
 }
@@ -240,6 +293,7 @@ fn render_form(
         values,
         folders: &folders,
         script,
+        default_mode: state.settings.get().auto_update,
         error,
     })
 }
@@ -281,6 +335,15 @@ async fn edit_page(State(state): State<AppState>, Path(name): Path<String>) -> R
             .iter()
             .map(|(k, v)| format!("{k}={v}\n"))
             .collect::<String>(),
+        auto_update: match p.auto_update {
+            None => "default",
+            Some(mode) => pages::mode_value(mode),
+        }
+        .to_string(),
+        auto_update_at: match p.auto_update {
+            Some(AutoUpdate::Daily { at }) => at.to_string(),
+            _ => String::new(),
+        },
     };
     render_form(&state, Some(&name), &values, None).into_response()
 }

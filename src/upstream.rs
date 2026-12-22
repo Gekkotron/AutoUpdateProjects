@@ -11,6 +11,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use tokio::sync::Notify;
 
+use crate::autoupdate::{self, SettingsStore};
 use crate::check::run_output;
 use crate::config::ServiceConfig;
 use crate::jobs::JobRunner;
@@ -212,17 +213,20 @@ async fn refresh_pass(
     cache.retain(&projects.iter().map(|p| p.name.as_str()).collect());
 }
 
-/// Probes the projects one at a time, forever. Must be called inside a tokio
+/// Probes the projects one at a time and queues due auto-updates, forever. Must be called inside a tokio
 /// runtime.
 pub fn spawn_refresher(
     store: Arc<ProjectStore>,
     runner: JobRunner,
     cfg: Arc<ServiceConfig>,
     cache: Arc<UpstreamCache>,
+    settings: Arc<SettingsStore>,
 ) {
     tokio::spawn(async move {
+        let mut memory = HashMap::new();
         loop {
             refresh_pass(&store, &runner, &cfg, &cache).await;
+            autoupdate::run_pass(&store, &runner, &cache, &settings, &mut memory);
             tokio::select! {
                 () = tokio::time::sleep(TICK) => {}
                 () = cache.notify.notified() => {}

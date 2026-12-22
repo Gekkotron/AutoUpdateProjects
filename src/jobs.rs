@@ -598,6 +598,7 @@ mod tests {
                     .iter()
                     .map(|(k, v)| (k.to_string(), v.to_string()))
                     .collect::<BTreeMap<_, _>>(),
+                auto_update: None,
             })
             .unwrap();
         dir
@@ -1036,6 +1037,7 @@ mod tests {
             timeout_minutes: 1,
             health_url: None,
             env: BTreeMap::new(),
+            auto_update: None,
         };
         std::fs::write(
             f.state.join("projects.json"),

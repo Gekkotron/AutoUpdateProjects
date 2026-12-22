@@ -10,6 +10,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
+use crate::autoupdate::AutoUpdate;
 use crate::jobs::{Job, git_head};
 use crate::projects::{Project, detect_update_script};
 use crate::upstream::Upstream;
@@ -27,6 +28,10 @@ pub struct ProjectView {
     pub last_job: Option<Job>,
     /// `None` until the first check of this project.
     pub upstream: Option<Upstream>,
+    /// Effective mode: the project's override, else the global default.
+    pub auto_update: AutoUpdate,
+    /// True when the project follows the global default.
+    pub auto_update_default: bool,
 }
 
 #[derive(Serialize)]
@@ -66,6 +71,10 @@ pub fn project_view(state: &AppState, p: &Project) -> ProjectView {
         head: git_head(&p.dir),
         last_job: state.runner.last_for(&p.name),
         upstream: state.upstream.get(&p.name),
+        auto_update: p
+            .auto_update
+            .unwrap_or_else(|| state.settings.get().auto_update),
+        auto_update_default: p.auto_update.is_none(),
     }
 }
 
@@ -81,7 +90,7 @@ pub(crate) fn project_views(state: &AppState) -> Vec<ProjectView> {
 
 /// This service's own repository. Its `update.sh` restarts the service a few
 /// seconds after it finishes, which would interrupt any job queued after it.
-const SELF_REPO: &str = "Gekkotron/AutoUpdateProjects";
+pub(crate) const SELF_REPO: &str = "Gekkotron/AutoUpdateProjects";
 
 /// Queues an update of every project, this service's own project last; an
 /// already active job is returned as is.

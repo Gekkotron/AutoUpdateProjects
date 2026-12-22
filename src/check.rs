@@ -269,6 +269,7 @@ mod tests {
             dir,
             timeout_minutes: 30,
             health_url: None,
+            auto_update: None,
             env: BTreeMap::new(),
         }
     }

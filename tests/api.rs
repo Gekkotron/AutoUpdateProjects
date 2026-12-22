@@ -180,6 +180,7 @@ async fn update_all_queues_own_project_last() {
         timeout_minutes: None,
         health_url: None,
         env: Default::default(),
+        auto_update: None,
     };
     env.state.store.update("updater", input).unwrap();
     let r = env

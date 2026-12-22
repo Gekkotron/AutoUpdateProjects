@@ -63,7 +63,7 @@ fn tool_error(message: String) -> Result<CallToolResult, ErrorData> {
 #[tool_router]
 impl UpdaterMcp {
     #[tool(
-        description = "List projects on the GEEKOM with their GitHub repo, current git HEAD and last update. Use `repo` to map merged PRs to project names; `upstream.behind` is the number of commits the checkout is behind its upstream branch and `upstream.ahead` the number of local commits not on it, refreshed about every 15 minutes."
+        description = "List projects on the GEEKOM with their GitHub repo, current git HEAD and last update. Use `repo` to map merged PRs to project names; `upstream.behind` is the number of commits the checkout is behind its upstream branch and `upstream.ahead` the number of local commits not on it, refreshed about every 15 minutes. `auto_update` says when the service updates the project by itself."
     )]
     async fn list_projects(&self) -> Result<CallToolResult, ErrorData> {
         let state = self.state.clone();
