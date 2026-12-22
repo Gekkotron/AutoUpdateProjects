@@ -119,8 +119,8 @@ async fn list_projects_matches_rest() {
     let env = TestEnv::builder().project("demo", "echo hi").start().await;
     handshake(&env).await;
     let result = call(&env, 2, "list_projects", json!({})).await;
-    let mcp: Value = serde_json::from_str(&text_of(&result)).unwrap();
-    let rest: Value = env
+    let mut mcp: Value = serde_json::from_str(&text_of(&result)).unwrap();
+    let mut rest: Value = env
         .req(Method::GET, "/api/projects")
         .send()
         .await
@@ -128,6 +128,12 @@ async fn list_projects_matches_rest() {
         .json()
         .await
         .unwrap();
+    // The background upstream check may finish between the two calls.
+    for v in [&mut mcp, &mut rest] {
+        for p in v.as_array_mut().unwrap() {
+            p.as_object_mut().unwrap().remove("upstream");
+        }
+    }
     assert_eq!(mcp, rest);
     assert_eq!(mcp[0]["name"], "demo");
 }

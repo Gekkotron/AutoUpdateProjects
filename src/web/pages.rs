@@ -7,14 +7,84 @@ use time::macros::format_description;
 use crate::api::ProjectView;
 use crate::jobs::{Job, JobState};
 
-const STYLE: &str = "body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:64rem;padding:0 1rem}\
-table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:.4rem;text-align:left;vertical-align:middle}\
-form.inline{display:inline}label{display:block;margin:.6rem 0 .2rem}input[type=text],input[type=password],select,textarea{width:100%;max-width:32rem;padding:.3rem}\
-.err{color:#b00020;font-weight:bold}pre{background:#111;color:#eee;padding:1rem;overflow:auto;white-space:pre-wrap}\
-.muted{color:#666}nav a{margin-right:1rem}\
-footer{margin-top:3rem;padding-top:.6rem;border-top:1px solid #ccc;font-size:.85rem;color:#666}\
-.badge{display:inline-block;padding:.1rem .45rem;border-radius:.6rem;font-size:.85em}.warn{background:#fff3cd;color:#7a4b00}.ok{background:#e6f4ea;color:#1e6b34}\
-.toolbar{margin:1rem 0}.toolbar form{margin-right:.5rem}.checked{font-size:.8em}";
+/// System fonts only: the CSP (`default-src 'none'`) blocks web fonts and images,
+/// so every mark (lamps, row edges) is drawn with CSS.
+const STYLE: &str = "\
+:root{color-scheme:light dark;--paper:#f2f4f6;--surface:#fff;--ink:#17202a;--muted:#5d6874;--rule:#dce1e6;\
+--amber:#9a5800;--amber-bg:#fff0d4;--green:#1d7444;--green-bg:#e2f2e8;--red:#b42318;--red-bg:#fdeceb;\
+--blue:#2353c0;--blue-bg:#e5edfc;--term:#0f1a24;--term-ink:#d3dce5;\
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}\
+@media (prefers-color-scheme:dark){:root{--paper:#11161c;--surface:#192028;--ink:#e4e9ee;--muted:#98a3ae;--rule:#2b353f;\
+--amber:#f2b552;--amber-bg:#382810;--green:#62cf92;--green-bg:#122d1e;--red:#ff8b80;--red-bg:#3a1714;\
+--blue:#91b3ff;--blue-bg:#172548;--term:#0b1117}}\
+*{box-sizing:border-box}\
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;\
+font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}\
+a{color:inherit;text-decoration-color:var(--rule);text-underline-offset:.2em}a:hover{text-decoration-color:currentColor}\
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}\
+.bar{background:var(--surface);border-bottom:1px solid var(--rule)}\
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.25rem}\
+.bar .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;padding-top:.85rem;padding-bottom:.85rem}\
+.brand{font-weight:700;letter-spacing:-.01em;text-decoration:none;margin-right:auto;display:flex;align-items:center;gap:.55rem}\
+.brand::before{content:'';width:.6rem;height:.6rem;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px var(--green-bg)}\
+.bar nav{display:flex;align-items:center;gap:1.1rem;font-size:.9rem}.bar nav a{text-decoration:none;color:var(--muted)}\
+.bar nav a:hover{color:var(--ink)}\
+main.wrap{padding-top:2rem;padding-bottom:3rem}\
+h1{font-size:1.65rem;line-height:1.2;font-weight:700;letter-spacing:-.02em;margin:0 0 1.25rem}\
+h2{font-size:1.05rem;margin:2.25rem 0 .75rem}\
+p{margin:.5rem 0}.muted{color:var(--muted)}.mono{font-family:var(--mono);font-size:.85em}\
+form.inline{display:inline}\
+button{font:inherit;font-size:.875rem;font-weight:560;line-height:1.2;padding:.45rem .85rem;border-radius:7px;\
+border:1px solid var(--rule);background:var(--surface);color:var(--ink);cursor:pointer}\
+button:hover{border-color:var(--muted)}\
+button.primary{background:var(--ink);border-color:var(--ink);color:var(--surface)}button.primary:hover{opacity:.86}\
+button.danger{color:var(--red)}button.danger:hover{border-color:var(--red);background:var(--red-bg)}\
+button.link{border:0;background:none;padding:0;color:var(--muted);font-weight:400;font-size:inherit}button.link:hover{color:var(--ink)}\
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin:0 0 1rem}.toolbar .summary{margin-right:auto}\
+.summary strong{color:var(--amber)}\
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:10px}\
+.card.table{overflow-x:auto}\
+table{border-collapse:collapse;width:100%}\
+th{font-size:.8rem;font-weight:600;color:var(--muted);text-align:left;padding:.65rem 1rem;border-bottom:1px solid var(--rule)}\
+td{padding:.85rem 1rem;border-top:1px solid var(--rule);vertical-align:top}tbody tr:first-child td{border-top:0}\
+tr.s-behind{--lamp:var(--amber)}tr.s-ok{--lamp:var(--green)}tr.s-unknown{--lamp:var(--rule)}\
+td.project{box-shadow:inset 3px 0 0 var(--lamp,transparent)}\
+.name{font-weight:650}.sub{font-size:.85rem;color:var(--muted)}.sub a{color:var(--muted)}\
+.badge{display:inline-flex;align-items:center;gap:.4rem;padding:.15rem .55rem;border-radius:999px;font-size:.8rem;\
+font-weight:560;white-space:nowrap;text-decoration:none}\
+.badge::before{content:'';width:.42rem;height:.42rem;border-radius:50%;background:currentColor}\
+.warn{background:var(--amber-bg);color:var(--amber)}.ok{background:var(--green-bg);color:var(--green)}\
+.bad{background:var(--red-bg);color:var(--red)}.run{background:var(--blue-bg);color:var(--blue)}\
+.idle{color:var(--muted);border:1px solid var(--rule)}\
+a.badge:hover{filter:brightness(.95)}\
+.run::before{animation:blink 1.2s ease-in-out infinite}@keyframes blink{50%{opacity:.25}}\
+@media (prefers-reduced-motion:reduce){.run::before{animation:none}}\
+.when{display:block;margin-top:.3rem;font-size:.8rem;color:var(--muted)}\
+.actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.4rem .85rem}\
+.actions>a{font-size:.875rem;color:var(--muted)}.actions>a:hover{color:var(--ink)}\
+.empty{padding:2.5rem 1.5rem;text-align:center}\
+@media (max-width:760px){thead{display:none}table,tbody,tr,td{display:block}\
+tr{border-top:1px solid var(--rule);box-shadow:inset 3px 0 0 var(--lamp,transparent)}tbody tr:first-child{border-top:0}\
+td{border:0;padding:.3rem 1rem}td:first-child{padding-top:.9rem}td:last-child{padding-bottom:.9rem}\
+td.project{box-shadow:none}.actions{justify-content:flex-start;padding-top:.3rem}}\
+.form{max-width:36rem;padding:1.5rem}\
+label{display:block;font-size:.875rem;font-weight:600;margin:1.1rem 0 .35rem}label:first-child{margin-top:0}\
+label .opt{font-weight:400;color:var(--muted)}\
+input[type=text],input[type=password],select,textarea{width:100%;font:inherit;color:inherit;background:var(--paper);\
+border:1px solid var(--rule);border-radius:7px;padding:.5rem .65rem}\
+textarea{font-family:var(--mono);font-size:.85rem}\
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:0;border-color:transparent}\
+.hint{font-size:.85rem;color:var(--muted);margin-top:1.25rem}.form-actions{margin-top:1.5rem}\
+.err{background:var(--red-bg);color:var(--red);border-radius:7px;padding:.6rem .85rem;font-weight:560}\
+.err a{color:inherit}.form-err{max-width:36rem}\
+.login{max-width:24rem}\
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;margin:0 0 1rem;font-size:.9rem}\
+pre{background:var(--term);color:var(--term-ink);font-family:var(--mono);font-size:.82rem;line-height:1.6;\
+padding:1rem 1.25rem;border-radius:10px;overflow:auto;white-space:pre-wrap;max-height:70vh;margin:0}\
+.history{list-style:none;padding:0;margin:0;overflow:hidden;font-size:.9rem}\
+.history li{display:grid;grid-template-columns:7rem 6.5rem 1fr;align-items:center;gap:.4rem .9rem;padding:.6rem 1rem;border-top:1px solid var(--rule)}\
+.history li:first-child{border-top:0}.history .badge{justify-self:start}.history li.current{box-shadow:inset 3px 0 0 var(--ink)}\
+footer.wrap{padding-bottom:2rem;font-size:.8rem;color:var(--muted)}";
 
 /// Values shown in the add/edit form (also what the user last submitted).
 #[derive(Default, Clone)]
@@ -35,6 +105,19 @@ pub fn state_label(s: JobState) -> &'static str {
         JobState::Failed => "failed",
         JobState::TimedOut => "timed_out",
     }
+}
+
+/// Badge colour class for a job state.
+fn state_tone(s: JobState) -> &'static str {
+    match s {
+        JobState::Queued | JobState::Running => "run",
+        JobState::Succeeded => "ok",
+        JobState::Failed | JobState::TimedOut => "bad",
+    }
+}
+
+fn state_badge(s: JobState) -> Markup {
+    html! { span class={"badge " (state_tone(s))} id="state" { (state_label(s)) } }
 }
 
 pub fn is_active(s: JobState) -> bool {
@@ -78,18 +161,25 @@ fn layout(title: &str, logged_in: bool, body: Markup) -> Markup {
                 style { (maud::PreEscaped(STYLE)) }
             }
             body {
-                @if logged_in {
-                    nav {
-                        a href="/" { "Projects" }
-                        a href="/projects/new" { "Add project" }
-                        form.inline method="post" action="/logout" { button { "Log out" } }
+                header.bar {
+                    div.wrap {
+                        a.brand href="/" { "geekom-updater" }
+                        @if logged_in {
+                            nav {
+                                a href="/" { "Projects" }
+                                a href="/projects/new" { "Add project" }
+                                form.inline method="post" action="/logout" { button.link { "Log out" } }
+                            }
+                        }
                     }
                 }
-                h1 { (title) }
-                (body)
+                main.wrap {
+                    h1 { (title) }
+                    (body)
+                }
                 // Logged-in pages only, so the login page doesn't tell the LAN the version.
                 @if logged_in {
-                    footer { "geekom-updater v" (env!("CARGO_PKG_VERSION")) }
+                    footer.wrap { "geekom-updater v" (env!("CARGO_PKG_VERSION")) }
                 }
             }
         }
@@ -100,7 +190,10 @@ pub fn disabled() -> Markup {
     layout(
         "Web login disabled",
         false,
-        html! { p { "Web login disabled \u{2014} run `geekom-updater set-password`" } },
+        html! {
+            p { "Set an admin password on the server to turn it on:" }
+            pre { "geekom-updater set-password" }
+        },
     )
 }
 
@@ -109,82 +202,115 @@ pub fn login(error: Option<&str>) -> Markup {
         "Log in",
         false,
         html! {
-            @if let Some(e) = error { p.err { (e) } }
-            form method="post" action="/login" {
-                label for="password" { "Admin password" }
-                input type="password" id="password" name="password" autofocus;
-                p { button { "Log in" } }
+            div.login {
+                @if let Some(e) = error { p.err { (e) } }
+                form.card.form method="post" action="/login" {
+                    label for="password" { "Admin password" }
+                    input type="password" id="password" name="password" autofocus;
+                    div.form-actions { button.primary { "Log in" } }
+                }
             }
         },
     )
 }
 
+/// Row class driving the coloured edge: amber when behind, green when current.
+fn row_class(v: &ProjectView) -> &'static str {
+    match v.upstream.as_ref().and_then(|u| u.behind) {
+        Some(0) => "s-ok",
+        Some(_) => "s-behind",
+        None => "s-unknown",
+    }
+}
+
 /// "Status" cell: how far the checkout is behind its upstream branch.
 fn status(v: &ProjectView) -> Markup {
     let Some(u) = &v.upstream else {
-        return html! { span.muted { "checking\u{2026}" } };
+        return html! { span.badge.idle { "Checking\u{2026}" } };
     };
     html! {
         @match u.behind {
             Some(0) => span.badge.ok { "Up to date" },
             Some(n) => {
-                @let badge = html! {
-                    span.badge.warn {
-                        "Update available \u{b7} " (n) @if n == 1 { " commit" } @else { " commits" }
-                    }
+                @let text = html! {
+                    "Update available \u{b7} " (n) @if n == 1 { " commit" } @else { " commits" }
                 };
                 @if let (Some(head), Some(upstream_head)) = (&v.head, &u.upstream_head) {
-                    a href={"https://github.com/" (v.repo) "/compare/" (head) "..." (upstream_head)}
-                        target="_blank" rel="noopener noreferrer" { (badge) }
-                } @else { (badge) }
+                    a.badge.warn href={"https://github.com/" (v.repo) "/compare/" (head) "..." (upstream_head)}
+                        target="_blank" rel="noopener noreferrer" title="See the new commits on GitHub" { (text) }
+                } @else { span.badge.warn { (text) } }
             }
-            None => span.muted title=[u.error.as_deref()] { "?" },
+            None => span.badge.idle title=[u.error.as_deref()] { "Check failed" },
         }
-        div.muted.checked { "checked " (fmt_time(u.checked_at)) }
+        span.when { "Checked " (fmt_time(u.checked_at)) }
     }
 }
 
 pub fn list(views: &[ProjectView]) -> Markup {
-    let outdated = views
-        .iter()
-        .filter(|v| v.upstream.as_ref().and_then(|u| u.behind) > Some(0))
-        .count();
+    let behind = |v: &ProjectView| v.upstream.as_ref().and_then(|u| u.behind);
+    let outdated = views.iter().filter(|v| behind(v) > Some(0)).count();
+    let all_current = !views.is_empty() && views.iter().all(|v| behind(v) == Some(0));
     layout(
         "Projects",
         true,
         html! {
             @if views.is_empty() {
-                p.muted { "No projects yet." }
+                div.card.empty {
+                    p { "No projects yet. Add one to keep it updated from GitHub." }
+                    p { a href="/projects/new" { "Add a project" } }
+                }
             } @else {
                 div.toolbar {
-                    form.inline method="post" action="/update-all" onsubmit="return confirm('Run the update script of every project?')" { button { "Update all" } }
+                    p.summary {
+                        @if outdated > 0 {
+                            strong { (outdated) " of " (views.len()) " projects have updates" }
+                        } @else if all_current {
+                            span.muted { "All projects are up to date" }
+                        }
+                    }
                     form.inline method="post" action="/check-updates" { button { "Check now" } }
-                    @if outdated > 0 {
-                        span.muted { (outdated) " of " (views.len()) " projects have updates" }
+                    form.inline method="post" action="/update-all" onsubmit="return confirm('Run the update script of every project?')" {
+                        button.primary { "Update all" }
                     }
                 }
-            }
-            table {
-                tr { th { "Name" } th { "Repo" } th { "Folder" } th { "Last update" } th { "Commits" } th { "Status" } th { "Actions" } }
-                @for v in views {
-                    @let folder = std::path::Path::new(&v.dir).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    tr {
-                        td { (v.name) }
-                        td { a href={"https://github.com/" (v.repo)} target="_blank" rel="noopener noreferrer" { (v.repo) } }
-                        td { (folder) }
-                        td {
-                            @if let Some(j) = &v.last_job {
-                                a href={"/projects/" (v.name) "/log?job=" (j.id)} { (state_label(j.state)) }
-                                " " (fmt_time(job_time(j)))
-                            } @else { span.muted { "never" } }
-                        }
-                        td { @if let Some(h) = v.last_job.as_ref().and_then(heads) { (h) } }
-                        td { (status(v)) }
-                        td {
-                            form.inline method="post" action={"/projects/" (v.name) "/update"} { button { "Update" } }
-                            " " a href={"/projects/" (v.name) "/log"} { "Log" }
-                            " " a href={"/projects/" (v.name) "/edit"} { "Edit" }
-                            " " form.inline method="post" action={"/projects/" (v.name) "/remove"} onsubmit="return confirm('Remove this project?')" { button { "Remove" } }
+                div.card.table {
+                    table {
+                        thead { tr { th { "Project" } th { "Status" } th { "Last update" } th { span.muted { "Actions" } } } }
+                        tbody {
+                            @for v in views {
+                                @let folder = std::path::Path::new(&v.dir).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                                tr class=(row_class(v)) {
+                                    td.project {
+                                        div.name { (v.name) }
+                                        div.sub {
+                                            a.mono href={"https://github.com/" (v.repo)} target="_blank" rel="noopener noreferrer" { (v.repo) }
+                                            @if folder != v.name { " in " span.mono { (folder) "/" } }
+                                        }
+                                    }
+                                    td { (status(v)) }
+                                    td {
+                                        @if let Some(j) = &v.last_job {
+                                            a class={"badge " (state_tone(j.state))} href={"/projects/" (v.name) "/log?job=" (j.id)} { (state_label(j.state)) }
+                                            span.when {
+                                                (fmt_time(job_time(j)))
+                                                @if let Some(h) = heads(j) { " " span.mono { (h) } }
+                                            }
+                                        } @else { span.muted { "Never" } }
+                                    }
+                                    td {
+                                        div.actions {
+                                            form.inline method="post" action={"/projects/" (v.name) "/update"} {
+                                                @if behind(v) > Some(0) { button.primary { "Update" } } @else { button { "Update" } }
+                                            }
+                                            a href={"/projects/" (v.name) "/log"} { "Log" }
+                                            a href={"/projects/" (v.name) "/edit"} { "Edit" }
+                                            form.inline method="post" action={"/projects/" (v.name) "/remove"} onsubmit="return confirm('Remove this project?')" {
+                                                button.danger { "Remove" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -210,6 +336,7 @@ pub fn form(p: &FormPage) -> Markup {
         None => "/projects".to_string(),
     };
     let v = p.values;
+    let opt = html! { span.opt { " (optional)" } };
     layout(
         if p.editing.is_some() {
             "Edit project"
@@ -218,10 +345,10 @@ pub fn form(p: &FormPage) -> Markup {
         },
         true,
         html! {
-            @if let Some(e) = p.error { p.err { (e) } }
-            form method="post" action=(action) {
-                label for="repo" { "Repository (owner/name)" }
-                input type="text" id="repo" name="repo" value=(v.repo);
+            @if let Some(e) = p.error { p.err.form-err { (e) } }
+            form.card.form method="post" action=(action) {
+                label for="repo" { "GitHub repository " span.opt { "(owner/name)" } }
+                input type="text" id="repo" name="repo" value=(v.repo) placeholder="owner/name" spellcheck="false";
                 label for="folder" { "Folder" }
                 select id="folder" name="folder" {
                     @let known = p.folders.iter().any(|(f, _)| *f == v.folder);
@@ -236,21 +363,21 @@ pub fn form(p: &FormPage) -> Markup {
                         }
                     }
                 }
-                label for="name" { "Name (optional)" }
+                label for="name" { "Name" (opt) }
                 input type="text" id="name" name="name" value=(v.name);
-                label for="timeout_minutes" { "Timeout in minutes (optional)" }
-                input type="text" id="timeout_minutes" name="timeout_minutes" value=(v.timeout_minutes);
-                label for="health_url" { "Health URL (optional)" }
-                input type="text" id="health_url" name="health_url" value=(v.health_url);
-                label for="env" { "Environment (KEY=value per line)" }
-                textarea id="env" name="env" rows="5" { (v.env) }
-                p.muted {
+                label for="timeout_minutes" { "Timeout in minutes" (opt) }
+                input type="text" id="timeout_minutes" name="timeout_minutes" value=(v.timeout_minutes) inputmode="numeric";
+                label for="health_url" { "Health URL" (opt) }
+                input type="text" id="health_url" name="health_url" value=(v.health_url) placeholder="http://localhost:8080/health" spellcheck="false";
+                label for="env" { "Environment " span.opt { "(one KEY=value per line)" } }
+                textarea id="env" name="env" rows="5" spellcheck="false" { (v.env) }
+                p.hint {
                     "Update script: "
                     @if p.editing.is_some() {
-                        @if let Some(s) = &p.script { "./" (s) " \u{2714}" } @else { "none found" }
+                        @if let Some(s) = &p.script { span.mono { "./" (s) } " \u{2714}" } @else { "none found" }
                     } @else { "detected after you pick a folder (checked on save)" }
                 }
-                p { button { "Save" } }
+                div.form-actions { button.primary { "Save" } }
             }
         },
     )
@@ -258,23 +385,34 @@ pub fn form(p: &FormPage) -> Markup {
 
 pub fn log(project: &str, job: Option<&Job>, text: &str, history: &[Job]) -> Markup {
     layout(
-        "Log",
+        &format!("{project} log"),
         true,
         html! {
-            p { "Project: " a href="/" { (project) } }
             @if let Some(j) = job {
-                p { "State: " b id="state" { (state_label(j.state)) } " " span.muted { (fmt_time(job_time(j))) } }
+                div.meta {
+                    (state_badge(j.state))
+                    span.muted { (fmt_time(job_time(j))) }
+                    @if let Some(h) = heads(j) { span.mono.muted { (h) } }
+                }
                 @if let Some(e) = &j.error { p.err { (e) } }
                 pre id="log" data-url={"/projects/" (project) "/log.txt?job=" (j.id)}
                     data-active=(is_active(j.state)) { (text) }
                 @if is_active(j.state) {
                     script { (maud::PreEscaped(POLL_JS)) }
                 }
-            } @else { p.muted { "No job yet." } }
-            h2 { "History" }
-            ul {
-                @for h in history {
-                    li { a href={"/projects/" (project) "/log?job=" (h.id)} { (h.id) } " " (state_label(h.state)) }
+            } @else {
+                div.card.empty { p.muted { "This project hasn't been updated yet." } }
+            }
+            @if !history.is_empty() {
+                h2 { "History" }
+                ul.card.history {
+                    @for h in history {
+                        li.current[job.is_some_and(|j| j.id == h.id)] {
+                            span class={"badge " (state_tone(h.state))} { (state_label(h.state)) }
+                            a href={"/projects/" (project) "/log?job=" (h.id)} { (fmt_time(job_time(h))) }
+                            span.mono.muted { (h.id) }
+                        }
+                    }
                 }
             }
         },
