@@ -12,7 +12,9 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;pad
 form.inline{display:inline}label{display:block;margin:.6rem 0 .2rem}input[type=text],input[type=password],select,textarea{width:100%;max-width:32rem;padding:.3rem}\
 .err{color:#b00020;font-weight:bold}pre{background:#111;color:#eee;padding:1rem;overflow:auto;white-space:pre-wrap}\
 .muted{color:#666}nav a{margin-right:1rem}\
-footer{margin-top:3rem;padding-top:.6rem;border-top:1px solid #ccc;font-size:.85rem;color:#666}";
+footer{margin-top:3rem;padding-top:.6rem;border-top:1px solid #ccc;font-size:.85rem;color:#666}\
+.badge{display:inline-block;padding:.1rem .45rem;border-radius:.6rem;font-size:.85em}.warn{background:#fff3cd;color:#7a4b00}.ok{background:#e6f4ea;color:#1e6b34}\
+.toolbar{margin:1rem 0}.toolbar form{margin-right:.5rem}.checked{font-size:.8em}";
 
 /// Values shown in the add/edit form (also what the user last submitted).
 #[derive(Default, Clone)]
@@ -117,19 +119,58 @@ pub fn login(error: Option<&str>) -> Markup {
     )
 }
 
+/// "Status" cell: how far the checkout is behind its upstream branch.
+fn status(v: &ProjectView) -> Markup {
+    let Some(u) = &v.upstream else {
+        return html! { span.muted { "checking\u{2026}" } };
+    };
+    html! {
+        @match u.behind {
+            Some(0) => span.badge.ok { "Up to date" },
+            Some(n) => {
+                @let badge = html! {
+                    span.badge.warn {
+                        "Update available \u{b7} " (n) @if n == 1 { " commit" } @else { " commits" }
+                    }
+                };
+                @if let (Some(head), Some(upstream_head)) = (&v.head, &u.upstream_head) {
+                    a href={"https://github.com/" (v.repo) "/compare/" (head) "..." (upstream_head)}
+                        target="_blank" rel="noopener noreferrer" { (badge) }
+                } @else { (badge) }
+            }
+            None => span.muted title=[u.error.as_deref()] { "?" },
+        }
+        div.muted.checked { "checked " (fmt_time(u.checked_at)) }
+    }
+}
+
 pub fn list(views: &[ProjectView]) -> Markup {
+    let outdated = views
+        .iter()
+        .filter(|v| v.upstream.as_ref().and_then(|u| u.behind) > Some(0))
+        .count();
     layout(
         "Projects",
         true,
         html! {
-            @if views.is_empty() { p.muted { "No projects yet." } }
+            @if views.is_empty() {
+                p.muted { "No projects yet." }
+            } @else {
+                div.toolbar {
+                    form.inline method="post" action="/update-all" onsubmit="return confirm('Run the update script of every project?')" { button { "Update all" } }
+                    form.inline method="post" action="/check-updates" { button { "Check now" } }
+                    @if outdated > 0 {
+                        span.muted { (outdated) " of " (views.len()) " projects have updates" }
+                    }
+                }
+            }
             table {
-                tr { th { "Name" } th { "Repo" } th { "Folder" } th { "Last update" } th { "Commits" } th { "Actions" } }
+                tr { th { "Name" } th { "Repo" } th { "Folder" } th { "Last update" } th { "Commits" } th { "Status" } th { "Actions" } }
                 @for v in views {
                     @let folder = std::path::Path::new(&v.dir).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     tr {
                         td { (v.name) }
-                        td { (v.repo) }
+                        td { a href={"https://github.com/" (v.repo)} target="_blank" rel="noopener noreferrer" { (v.repo) } }
                         td { (folder) }
                         td {
                             @if let Some(j) = &v.last_job {
@@ -138,6 +179,7 @@ pub fn list(views: &[ProjectView]) -> Markup {
                             } @else { span.muted { "never" } }
                         }
                         td { @if let Some(h) = v.last_job.as_ref().and_then(heads) { (h) } }
+                        td { (status(v)) }
                         td {
                             form.inline method="post" action={"/projects/" (v.name) "/update"} { button { "Update" } }
                             " " a href={"/projects/" (v.name) "/log"} { "Log" }
@@ -258,6 +300,38 @@ setTimeout(tick,d);})();";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upstream::Upstream;
+
+    fn view(behind: u32) -> ProjectView {
+        ProjectView {
+            name: "r".into(),
+            repo: "o/r".into(),
+            dir: "r".into(),
+            script: None,
+            head: Some("aaa".into()),
+            last_job: None,
+            upstream: Some(Upstream {
+                behind: Some(behind),
+                upstream_head: Some("bbb".into()),
+                error: None,
+                checked_at: OffsetDateTime::now_utc(),
+                fetched_at: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn list_links_repo_and_labels_status() {
+        let page = list(&[view(2)]).into_string();
+        assert!(page.contains(r#"href="https://github.com/o/r""#));
+        assert!(page.contains("Update available \u{b7} 2 commits"));
+        assert!(page.contains(r#"href="https://github.com/o/r/compare/aaa...bbb""#));
+        assert!(page.contains("1 of 1 projects have updates"));
+
+        let page = list(&[view(0)]).into_string();
+        assert!(page.contains("Up to date"));
+        assert!(!page.contains("Update available"));
+    }
 
     #[test]
     fn times_are_labelled_utc() {

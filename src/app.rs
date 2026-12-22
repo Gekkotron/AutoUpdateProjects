@@ -19,6 +19,7 @@ use crate::auth::{LoginLimiter, SessionStore, token_matches};
 use crate::config::ServiceConfig;
 use crate::jobs::JobRunner;
 use crate::projects::ProjectStore;
+use crate::upstream::{UpstreamCache, spawn_refresher};
 
 const BIND_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const BIND_RETRY_WINDOW: Duration = Duration::from_secs(300);
@@ -34,14 +35,18 @@ pub struct AppState {
     pub token: Arc<str>,
     pub sessions: Arc<SessionStore>,
     pub limiter: Arc<LoginLimiter>,
+    pub upstream: Arc<UpstreamCache>,
 }
 
-/// Build the shared state: open the store, start the job runner, read the token.
+/// Build the shared state: open the store, start the job runner and the
+/// upstream refresher, read the token.
 pub fn build_state(cfg: ServiceConfig) -> anyhow::Result<AppState> {
     let cfg = Arc::new(cfg);
     let store = Arc::new(ProjectStore::open(&cfg.projects_root, &cfg.state_dir)?);
     let runner = JobRunner::start(store.clone(), cfg.clone())?;
     let token = cfg.read_token()?;
+    let upstream = Arc::new(UpstreamCache::default());
+    spawn_refresher(store.clone(), runner.clone(), cfg.clone(), upstream.clone());
     Ok(AppState {
         cfg,
         store,
@@ -49,6 +54,7 @@ pub fn build_state(cfg: ServiceConfig) -> anyhow::Result<AppState> {
         token: token.into(),
         sessions: Arc::new(SessionStore::new(SESSION_TTL)),
         limiter: Arc::new(LoginLimiter::new(LOGIN_MAX_FAILURES, LOGIN_WINDOW)),
+        upstream,
     })
 }
 

@@ -134,6 +134,15 @@ The update script is detected automatically (`update.sh`, then
 `tools/update.sh`); the folder list shows which one each folder has. The page
 also starts updates and shows job logs.
 
+The repository name links to GitHub. The **Status** column says whether the
+checkout is behind its upstream branch ("Update available" with the number of
+commits, linking to the GitHub comparison). The service runs `git fetch` in each
+project every 15 minutes, and on **Check now**, so its git must be able to fetch
+(as `geekom-updater check` verifies); otherwise the column shows `?`, with the
+reason on hover. **Update all** queues the update script of every project; they
+run one at a time, with this service's own project last, since its update
+restarts the service.
+
 Renaming a project fails any job still queued under the old name and leaves the
 old name's job history unpruned.
 
@@ -143,8 +152,9 @@ All routes except `/healthz` need `Authorization: Bearer <token>`.
 
 | Method and path | Result |
 | --- | --- |
-| `GET /api/projects` | Projects with `name`, `repo`, `dir`, `script`, `head`, `last_job`. |
+| `GET /api/projects` | Projects with `name`, `repo`, `dir`, `script`, `head`, `last_job`, `upstream`. |
 | `POST /api/projects/{name}/update` | `202` with a Job (`id`, `state`, ...). |
+| `POST /api/update-all` | `202` with a list of Jobs, one per project. |
 | `GET /api/jobs/{id}?tail=N` | The Job plus `log_tail`. `tail` is 1..=2000, default 100. |
 | `GET /healthz` | Open, no data. |
 

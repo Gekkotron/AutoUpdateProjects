@@ -123,14 +123,24 @@ fn which(prog: &str, path: &str) -> Option<PathBuf> {
     })
 }
 
-/// Runs `prog args` (argv, no shell) with a minimal environment and a timeout.
-/// `Err` carries the first stderr line (200 chars max) or the spawn/timeout error.
+/// `run_output` for callers that only care whether the command succeeded.
 async fn run(
     cfg: &ServiceConfig,
     prog: &str,
     args: &[&str],
     limit: Duration,
 ) -> Result<(), String> {
+    run_output(cfg, prog, args, limit).await.map(drop)
+}
+
+/// Runs `prog args` (argv, no shell) with a minimal environment and a timeout.
+/// `Ok` carries the trimmed stdout; `Err` carries the first stderr line (200 chars max) or the spawn/timeout error.
+pub(crate) async fn run_output(
+    cfg: &ServiceConfig,
+    prog: &str,
+    args: &[&str],
+    limit: Duration,
+) -> Result<String, String> {
     let bin = which(prog, &cfg.path).ok_or_else(|| format!("{prog} not found in service PATH"))?;
     let mut cmd = Command::new(bin);
     cmd.args(args)
@@ -146,7 +156,9 @@ async fn run(
     match timeout(limit, cmd.output()).await {
         Err(_) => Err(format!("timed out after {}s", limit.as_secs())),
         Ok(Err(e)) => Err(format!("cannot run {prog}: {e}")),
-        Ok(Ok(out)) if out.status.success() => Ok(()),
+        Ok(Ok(out)) if out.status.success() => {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        }
         Ok(Ok(out)) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let first = err.lines().next().unwrap_or("").trim();

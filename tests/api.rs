@@ -77,6 +77,28 @@ async fn update_runs_and_job_readable() {
 }
 
 #[tokio::test]
+async fn update_all_queues_every_project() {
+    let env = TestEnv::builder()
+        .project("one", "echo 1")
+        .project("two", "echo 2")
+        .start()
+        .await;
+    let r = env
+        .req(Method::POST, "/api/update-all")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::ACCEPTED);
+    let jobs: serde_json::Value = r.json().await.unwrap();
+    let jobs = jobs.as_array().unwrap();
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        let done = env.wait_job(job["id"].as_str().unwrap()).await;
+        assert_eq!(done["state"], "succeeded");
+    }
+}
+
+#[tokio::test]
 async fn unknown_project_404() {
     let env = TestEnv::start().await;
     let r = env
@@ -141,4 +163,40 @@ async fn bind_retry_gives_up() {
     .await
     .unwrap_err();
     assert!(err.to_string().contains("203.0.113.1:7878"));
+}
+
+#[tokio::test]
+async fn update_all_queues_own_project_last() {
+    let env = TestEnv::builder()
+        .project("updater", "echo self")
+        .project("app", "echo app")
+        .start()
+        .await;
+    // The updater's own repo restarts the service after its job: it goes last.
+    let input = geekom_updater::projects::ProjectInput {
+        name: Some("updater".into()),
+        repo: "gekkotron/autoupdateprojects".into(),
+        folder: "updater".into(),
+        timeout_minutes: None,
+        health_url: None,
+        env: Default::default(),
+    };
+    env.state.store.update("updater", input).unwrap();
+    let r = env
+        .req(Method::POST, "/api/update-all")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::ACCEPTED);
+    let jobs: serde_json::Value = r.json().await.unwrap();
+    let order: Vec<&str> = jobs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["app", "updater"]);
+    for job in jobs.as_array().unwrap() {
+        env.wait_job(job["id"].as_str().unwrap()).await;
+    }
 }

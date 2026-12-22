@@ -252,6 +252,14 @@ impl JobRunner {
         Ok(job)
     }
 
+    /// Whether an update of `project` is queued or running.
+    pub fn is_busy(&self, project: &str) -> bool {
+        let st = self.inner.state.lock().unwrap();
+        st.jobs
+            .values()
+            .any(|j| j.project == project && is_active(j.state))
+    }
+
     pub fn get(&self, id: &str) -> Option<Job> {
         self.inner.state.lock().unwrap().jobs.get(id).cloned()
     }

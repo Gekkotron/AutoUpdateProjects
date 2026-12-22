@@ -58,7 +58,10 @@ async fn api_projects(env: &TestEnv) -> serde_json::Value {
         .unwrap();
     // heads can legitimately differ run to run only via jobs; none run here
     for p in v.as_array_mut().unwrap() {
-        p.as_object_mut().unwrap().remove("head");
+        let p = p.as_object_mut().unwrap();
+        p.remove("head");
+        // Filled in by the background check at any moment.
+        p.remove("upstream");
     }
     v
 }
