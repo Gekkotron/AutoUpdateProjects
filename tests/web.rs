@@ -2,6 +2,7 @@ mod common;
 
 use common::TestEnv;
 use geekom_updater::auth::hash_password;
+use geekom_updater::autoupdate::{AutoUpdate, TimeOfDay};
 use reqwest::{Client, StatusCode, redirect::Policy};
 
 const PW: &str = "correct horse";
@@ -581,4 +582,69 @@ async fn new_form_has_disabled_placeholder() {
         body.contains("<option value=\"\" disabled selected>"),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn global_auto_update_persists_and_shows() {
+    let env = env_with(&[("demo", "echo hi")]).await;
+    let c = logged_in(&env).await;
+    let r = post_form(
+        &env,
+        &c,
+        "/settings/auto-update",
+        &[("auto_update", "daily"), ("auto_update_at", "05:30")],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&r), "/");
+    assert_eq!(
+        env.state.settings.get().auto_update,
+        AutoUpdate::Daily {
+            at: TimeOfDay::parse("05:30").unwrap()
+        }
+    );
+    let page = c.get(env.url("/")).send().await.unwrap();
+    let page = page.text().await.unwrap();
+    assert!(page.contains("Auto-updates daily at 05:30 UTC"), "{page}");
+    assert!(page.contains(r#"value="05:30""#), "{page}");
+
+    let r = post_form(
+        &env,
+        &c,
+        "/settings/auto-update",
+        &[("auto_update", "daily"), ("auto_update_at", "")],
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = r.text().await.unwrap();
+    assert!(page.contains("auto-update time must be HH:MM"), "{page}");
+}
+
+#[tokio::test]
+async fn project_auto_update_override_persists() {
+    let env = env_with(&[("demo", "echo hi")]).await;
+    let c = logged_in(&env).await;
+    let edit = |at: &'static str| {
+        [
+            ("repo", "owner/demo"),
+            ("folder", "demo"),
+            ("auto_update", "daily"),
+            ("auto_update_at", at),
+        ]
+    };
+    let r = post_form(&env, &c, "/projects/demo/edit", &edit("05:30")).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let expected = Some(AutoUpdate::Daily {
+        at: TimeOfDay::parse("05:30").unwrap(),
+    });
+    assert_eq!(env.state.store.get("demo").unwrap().auto_update, expected);
+    let projects = api_projects(&env).await;
+    assert_eq!(projects[0]["auto_update"]["at"], "05:30");
+    assert_eq!(projects[0]["auto_update_default"], false);
+
+    let r = post_form(&env, &c, "/projects/demo/edit", &edit("25:00")).await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = r.text().await.unwrap();
+    assert!(page.contains("auto-update time must be HH:MM"), "{page}");
+    assert_eq!(env.state.store.get("demo").unwrap().auto_update, expected);
 }

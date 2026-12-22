@@ -1,6 +1,6 @@
 [package]
 name = "geekom-updater"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Runs allowlisted project update scripts on a home server, exposed via REST, MCP and a small web page"
 authors = ["Gekkotron <60887050+Gekkotron@users.noreply.github.com>"]

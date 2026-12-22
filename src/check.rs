@@ -187,17 +187,24 @@ mod tests {
         cfg: ServiceConfig,
     }
 
-    fn find_git() -> PathBuf {
+    fn find_on_path(prog: &str) -> PathBuf {
         std::env::var("PATH")
             .unwrap()
             .split(':')
-            .map(|d| Path::new(d).join("git"))
+            .map(|d| Path::new(d).join(prog))
             .find(|p| p.is_file())
-            .expect("git on PATH")
+            .unwrap_or_else(|| panic!("{prog} on PATH"))
+    }
+
+    fn find_git() -> PathBuf {
+        find_on_path("git")
     }
 
     /// Config whose PATH is a temp dir holding a fake `docker` (exit code
-    /// `docker_exit`) and a symlink to the real `git`. Real docker never runs.
+    /// `docker_exit`, 0 or 1) and a symlink to the real `git`. Real docker
+    /// never runs. The fake is a symlink to `true`/`false`, not a script
+    /// written here: executing a file just written can fail with ETXTBSY when
+    /// another test thread forks meanwhile.
     fn env(docker_exit: i32) -> Env {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
@@ -208,8 +215,12 @@ mod tests {
             std::fs::create_dir(d).unwrap();
         }
         let docker = bin.join("docker");
-        std::fs::write(&docker, format!("#!/bin/sh\nexit {docker_exit}\n")).unwrap();
-        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fake = match docker_exit {
+            0 => "true",
+            1 => "false",
+            n => panic!("unsupported docker exit code {n}"),
+        };
+        symlink(find_on_path(fake), &docker).unwrap();
         symlink(find_git(), bin.join("git")).unwrap();
         let token = base.join("token");
         std::fs::write(&token, "t".repeat(40)).unwrap();
@@ -269,6 +280,7 @@ mod tests {
             dir,
             timeout_minutes: 30,
             health_url: None,
+            auto_update: None,
             env: BTreeMap::new(),
         }
     }

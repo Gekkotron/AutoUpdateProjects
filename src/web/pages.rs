@@ -5,6 +5,7 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 
 use crate::api::ProjectView;
+use crate::autoupdate::AutoUpdate;
 use crate::jobs::{Job, JobState};
 
 /// System fonts only: the CSP (`default-src 'none'`) blocks web fonts and images,
@@ -70,7 +71,7 @@ td.project{box-shadow:none}.actions{justify-content:flex-start;padding-top:.3rem
 .form{max-width:36rem;padding:1.5rem}\
 label{display:block;font-size:.875rem;font-weight:600;margin:1.1rem 0 .35rem}label:first-child{margin-top:0}\
 label .opt{font-weight:400;color:var(--muted)}\
-input[type=text],input[type=password],select,textarea{width:100%;font:inherit;color:inherit;background:var(--paper);\
+input[type=text],input[type=password],input[type=time],select,textarea{width:100%;font:inherit;color:inherit;background:var(--paper);\
 border:1px solid var(--rule);border-radius:7px;padding:.5rem .65rem}\
 textarea{font-family:var(--mono);font-size:.85rem}\
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:0;border-color:transparent}\
@@ -78,6 +79,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .err{background:var(--red-bg);color:var(--red);border-radius:7px;padding:.6rem .85rem;font-weight:560}\
 .err a{color:inherit}.form-err{max-width:36rem}\
 .login{max-width:24rem}\
+.settings{margin-top:2.25rem}.settings h2{margin-top:0}\
 .meta{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;margin:0 0 1rem;font-size:.9rem}\
 pre{background:var(--term);color:var(--term-ink);font-family:var(--mono);font-size:.82rem;line-height:1.6;\
 padding:1rem 1.25rem;border-radius:10px;overflow:auto;white-space:pre-wrap;max-height:70vh;margin:0}\
@@ -95,6 +97,58 @@ pub struct FormValues {
     pub timeout_minutes: String,
     pub health_url: String,
     pub env: String,
+    /// "default" (or empty), else a `mode_value`.
+    pub auto_update: String,
+    pub auto_update_at: String,
+}
+
+/// Value of a mode in the auto-update selects.
+pub fn mode_value(mode: AutoUpdate) -> &'static str {
+    match mode {
+        AutoUpdate::Off => "off",
+        AutoUpdate::OnNewCommits => "new_commits",
+        AutoUpdate::Daily { .. } => "daily",
+    }
+}
+
+fn mode_label(mode: AutoUpdate) -> String {
+    match mode {
+        AutoUpdate::Off => "Off".into(),
+        AutoUpdate::OnNewCommits => "When new commits land".into(),
+        AutoUpdate::Daily { at } => format!("Daily at {at} UTC"),
+    }
+}
+
+/// The options shared by the global and per-project selects.
+fn mode_options(selected: &str) -> Markup {
+    html! {
+        @for (value, label) in [
+            ("off", "Off"),
+            ("new_commits", "When new commits land"),
+            ("daily", "Daily at the time below"),
+        ] {
+            option value=(value) selected[selected == value] { (label) }
+        }
+    }
+}
+
+/// The global default, below the project list.
+fn settings_card(default: AutoUpdate) -> Markup {
+    let at = match default {
+        AutoUpdate::Daily { at } => at.to_string(),
+        _ => "04:00".into(),
+    };
+    html! {
+        form.card.form.settings method="post" action="/settings/auto-update" {
+            h2 { "Auto-update" }
+            p.muted { "Default for projects set to \"Use default\"." }
+            label for="auto_update" { "Mode" }
+            select id="auto_update" name="auto_update" { (mode_options(mode_value(default))) }
+            label for="auto_update_at" { "Time (UTC)" }
+            input type="time" id="auto_update_at" name="auto_update_at" value=(at);
+            div.form-actions { button.primary { "Save" } }
+        }
+    }
 }
 
 pub fn state_label(s: JobState) -> &'static str {
@@ -308,7 +362,7 @@ fn update_range(j: &Job, repo: Option<&str>) -> Option<Markup> {
     })
 }
 
-pub fn list(views: &[ProjectView]) -> Markup {
+pub fn list(views: &[ProjectView], default: AutoUpdate, error: Option<&str>) -> Markup {
     let behind = |v: &ProjectView| v.upstream.as_ref().and_then(|u| u.behind);
     let outdated = views.iter().filter(|v| behind(v) > Some(0)).count();
     let all_current = !views.is_empty() && views.iter().all(|v| sync(v) == Some(Sync::Current));
@@ -316,6 +370,7 @@ pub fn list(views: &[ProjectView]) -> Markup {
         "Projects",
         true,
         html! {
+            @if let Some(e) = error { p.err { (e) } }
             @if views.is_empty() {
                 div.card.empty {
                     p { "No projects yet. Add one to keep it updated from GitHub." }
@@ -348,6 +403,11 @@ pub fn list(views: &[ProjectView]) -> Markup {
                                             a.mono href={"https://github.com/" (v.repo)} target="_blank" rel="noopener noreferrer" { (v.repo) }
                                             @if folder != v.name { " in " span.mono { (folder) "/" } }
                                         }
+                                        @match v.auto_update {
+                                            AutoUpdate::Off => {},
+                                            AutoUpdate::OnNewCommits => div.sub.muted { "Auto-updates when new commits land" },
+                                            AutoUpdate::Daily { at } => div.sub.muted { "Auto-updates daily at " (at) " UTC" },
+                                        }
                                     }
                                     td { (status(v)) }
                                     td {
@@ -375,6 +435,7 @@ pub fn list(views: &[ProjectView]) -> Markup {
                     }
                 }
             }
+            (settings_card(default))
         },
     )
 }
@@ -387,6 +448,8 @@ pub struct FormPage<'a> {
     pub folders: &'a [(String, bool)],
     /// Detected update script (edit form only).
     pub script: Option<String>,
+    /// Global auto-update default, named in the "Use default" option.
+    pub default_mode: AutoUpdate,
     pub error: Option<&'a str>,
 }
 
@@ -431,6 +494,16 @@ pub fn form(p: &FormPage) -> Markup {
                 input type="text" id="health_url" name="health_url" value=(v.health_url) placeholder="http://localhost:8080/health" spellcheck="false";
                 label for="env" { "Environment " span.opt { "(one KEY=value per line)" } }
                 textarea id="env" name="env" rows="5" spellcheck="false" { (v.env) }
+                label for="auto_update" { "Auto-update" }
+                select id="auto_update" name="auto_update" {
+                    option value="default" selected[matches!(v.auto_update.as_str(), "" | "default")] {
+                        "Use default (" (mode_label(p.default_mode)) ")"
+                    }
+                    (mode_options(&v.auto_update))
+                }
+                label for="auto_update_at" { "Auto-update time" }
+                input type="time" id="auto_update_at" name="auto_update_at" value=(v.auto_update_at);
+                p.hint { "Used with Daily. UTC." }
                 p.hint {
                     "Update script: "
                     @if p.editing.is_some() {
@@ -516,18 +589,24 @@ mod tests {
                 checked_at: OffsetDateTime::now_utc(),
                 fetched_at: None,
             }),
+            auto_update: AutoUpdate::Off,
+            auto_update_default: true,
         }
+    }
+
+    fn render(v: ProjectView) -> String {
+        list(&[v], AutoUpdate::Off, None).into_string()
     }
 
     #[test]
     fn list_links_repo_and_labels_status() {
-        let page = list(&[view(2, 0)]).into_string();
+        let page = render(view(2, 0));
         assert!(page.contains(r#"href="https://github.com/o/r""#));
         assert!(page.contains("Update available \u{b7} 2 commits"));
         assert!(page.contains(r#"href="https://github.com/o/r/compare/aaa...bbb""#));
         assert!(page.contains("1 of 1 projects have updates"));
 
-        let page = list(&[view(0, 0)]).into_string();
+        let page = render(view(0, 0));
         assert!(page.contains("Up to date"));
         assert!(!page.contains("Update available"));
         assert!(page.contains(r#"href="https://github.com/o/r/commit/aaa""#));
@@ -536,13 +615,13 @@ mod tests {
 
     #[test]
     fn local_commits_are_not_up_to_date() {
-        let page = list(&[view(0, 1)]).into_string();
+        let page = render(view(0, 1));
         assert!(page.contains("1 commit not on GitHub"), "{page}");
         assert!(!page.contains("Up to date") && !page.contains("All projects are up to date"));
         // GitHub doesn't have the local HEAD, so don't link to it.
         assert!(!page.contains("/commit/aaa"));
 
-        let page = list(&[view(2, 1)]).into_string();
+        let page = render(view(2, 1));
         assert!(page.contains("Diverged \u{b7} 2 behind, 1 local"), "{page}");
         assert!(page.contains("1 of 1 projects have updates"));
     }

@@ -119,6 +119,7 @@ fn add_fake_project(store: &ProjectStore, root: &std::path::Path, name: &str, bo
             timeout_minutes: None,
             health_url: None,
             env: Default::default(),
+            auto_update: None,
         })
         .unwrap();
 }

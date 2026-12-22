@@ -147,6 +147,16 @@ reason on hover. **Update all** queues the update script of every project; they
 run one at a time, with this service's own project last, since its update
 restarts the service.
 
+**Auto-update** lets the service run a project's update script by itself. The
+mode is **Off** (the default), **When new commits land**, or **Daily** at a given
+time. A global default is set below the project list; each project follows it or
+overrides it on its edit page. Only clean fast-forwards are updated: never a
+checkout with local commits, or one whose check failed. A commit whose update
+failed is not retried; the next commit is. Daily times are UTC, and only the
+commits present at that time are installed. A time missed while the service was
+down is not caught up (this memory is not saved, so after a restart a failed
+commit may be tried once more). This service's own project is queued last.
+
 Renaming a project fails any job still queued under the old name and leaves the
 old name's job history unpruned.
 
@@ -156,7 +166,7 @@ All routes except `/healthz` need `Authorization: Bearer <token>`.
 
 | Method and path | Result |
 | --- | --- |
-| `GET /api/projects` | Projects with `name`, `repo`, `dir`, `script`, `head`, `last_job`, `upstream`. |
+| `GET /api/projects` | Projects with `name`, `repo`, `dir`, `script`, `head`, `last_job`, `upstream`, `auto_update`, `auto_update_default`. |
 | `POST /api/projects/{name}/update` | `202` with a Job (`id`, `state`, ...). |
 | `POST /api/update-all` | `202` with a list of Jobs, one per project. |
 | `GET /api/jobs/{id}?tail=N` | The Job plus `log_tail`. `tail` is 1..=2000, default 100. |

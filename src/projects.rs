@@ -10,6 +10,8 @@ use std::sync::RwLock;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::autoupdate::AutoUpdate;
+
 const DEFAULT_TIMEOUT_MINUTES: u32 = 30;
 const FILE_NAME: &str = "projects.json";
 
@@ -21,6 +23,9 @@ pub struct Project {
     pub timeout_minutes: u32,
     pub health_url: Option<String>,
     pub env: BTreeMap<String, String>,
+    /// `None` follows the global default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<AutoUpdate>,
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +37,7 @@ pub struct ProjectInput {
     pub timeout_minutes: Option<u32>,
     pub health_url: Option<String>,
     pub env: BTreeMap<String, String>,
+    pub auto_update: Option<AutoUpdate>,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -278,6 +284,7 @@ impl ProjectStore {
             timeout_minutes: input.timeout_minutes.unwrap_or(DEFAULT_TIMEOUT_MINUTES),
             health_url: input.health_url,
             env: input.env,
+            auto_update: input.auto_update,
         })
     }
 
@@ -357,6 +364,7 @@ mod tests {
             timeout_minutes: None,
             health_url: None,
             env: BTreeMap::new(),
+            auto_update: None,
         }
     }
 
@@ -534,6 +542,25 @@ mod tests {
         let again = store(&e);
         assert_eq!(again.list(), vec![p.clone()]);
         assert_eq!(again.get("a"), Some(p));
+    }
+
+    #[test]
+    fn auto_update_is_optional_in_projects_json() {
+        let e = env();
+        let dir = e.root.join("a");
+        let entry = format!(
+            r#"[{{"name":"a","repo":"a/b","dir":"{}","timeout_minutes":3,"health_url":null,"env":{{}}}}]"#,
+            dir.display()
+        );
+        fs::write(e.state.join("projects.json"), entry).unwrap();
+        assert_eq!(store(&e).get("a").unwrap().auto_update, None);
+
+        project_dir(&e, "a");
+        let mut i = input("a");
+        i.auto_update = Some(AutoUpdate::OnNewCommits);
+        store(&e).update("a", i).unwrap();
+        let p = store(&e).get("a").unwrap();
+        assert_eq!(p.auto_update, Some(AutoUpdate::OnNewCommits));
     }
 
     #[test]
