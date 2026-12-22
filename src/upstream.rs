@@ -21,11 +21,14 @@ const TICK: Duration = Duration::from_secs(30);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Result of the last probe. Exactly one of `behind` and `error` is `Some`.
+/// Result of the last probe. Either `behind` and `ahead` or `error` is `Some`.
 #[derive(Clone, Serialize, Debug)]
 pub struct Upstream {
     /// Commits in the upstream branch that the checkout does not have.
     pub behind: Option<u32>,
+    /// Commits in the checkout that the upstream branch does not have (local,
+    /// unpushed work).
+    pub ahead: Option<u32>,
     pub upstream_head: Option<String>,
     pub error: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -95,23 +98,34 @@ async fn git(
     run_output(cfg, "git", &argv, limit).await
 }
 
-/// `(upstream_head, behind)` of the checkout at `dir`, without fetching.
-async fn measure(cfg: &ServiceConfig, dir: &Path) -> Result<(String, u32), String> {
-    let head = git(cfg, dir, &["rev-parse", "@{u}"], LOCAL_TIMEOUT)
+/// How the checkout compares with its upstream branch.
+struct Measure {
+    upstream_head: String,
+    behind: u32,
+    ahead: u32,
+}
+
+/// Compares the checkout at `dir` with its upstream branch, without fetching.
+async fn measure(cfg: &ServiceConfig, dir: &Path) -> Result<Measure, String> {
+    let upstream_head = git(cfg, dir, &["rev-parse", "@{u}"], LOCAL_TIMEOUT)
         .await
         .map_err(|_| "no upstream branch".to_string())?;
-    let count = git(
+    // "<ahead>\t<behind>": commits only in HEAD, then only in @{u}.
+    let counts = git(
         cfg,
         dir,
-        &["rev-list", "--count", "HEAD..@{u}"],
+        &["rev-list", "--left-right", "--count", "HEAD...@{u}"],
         LOCAL_TIMEOUT,
     )
     .await
     .map_err(|e| format!("cannot count commits: {e}"))?;
-    let behind = count
-        .parse()
-        .map_err(|e| format!("cannot count commits: {e}"))?;
-    Ok((head, behind))
+    let bad = || format!("cannot count commits: unexpected output {counts:?}");
+    let (ahead, behind) = counts.split_once('\t').ok_or_else(bad)?;
+    Ok(Measure {
+        upstream_head,
+        ahead: ahead.trim().parse().map_err(|_| bad())?,
+        behind: behind.trim().parse().map_err(|_| bad())?,
+    })
 }
 
 /// Probes one checkout. `fetched_at` is set only if this call fetched
@@ -131,12 +145,13 @@ async fn probe(cfg: &ServiceConfig, dir: &Path, fetch: bool) -> Upstream {
         measure(cfg, &dir).await
     }
     .await;
-    let (upstream_head, behind, error) = match result {
-        Ok((head, behind)) => (Some(head), Some(behind), None),
-        Err(e) => (None, None, Some(e)),
+    let (upstream_head, behind, ahead, error) = match result {
+        Ok(m) => (Some(m.upstream_head), Some(m.behind), Some(m.ahead), None),
+        Err(e) => (None, None, None, Some(e)),
     };
     Upstream {
         behind,
+        ahead,
         upstream_head,
         error,
         checked_at,
@@ -292,7 +307,27 @@ mod tests {
         git(&dir, &["pull", "-q", "--ff-only"]);
         let u = probe(&cfg, &dir, false).await;
         assert_eq!(u.behind, Some(0), "{u:?}");
+        assert_eq!(u.ahead, Some(0), "{u:?}");
         assert!(u.fetched_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn counts_local_commits_ahead_and_divergence() {
+        let (_tmp, base, root, cfg) = env();
+        git(&base, &["init", "--bare", "-q", "app.git"]);
+        git(&base, &["clone", "-q", "app.git", "other"]);
+        let other = base.join("other");
+        commit_and_push(&other, "c1");
+        git(&root, &["clone", "-q", "../app.git", "app"]);
+        let dir = root.join("app");
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "local"]);
+
+        let u = probe(&cfg, &dir, true).await;
+        assert_eq!((u.behind, u.ahead), (Some(0), Some(1)), "{u:?}");
+
+        commit_and_push(&other, "c2");
+        let u = probe(&cfg, &dir, true).await;
+        assert_eq!((u.behind, u.ahead), (Some(1), Some(1)), "{u:?}");
     }
 
     #[tokio::test]
@@ -302,7 +337,7 @@ mod tests {
         let dir = root.join("solo");
         git(&dir, &["commit", "-q", "--allow-empty", "-m", "c1"]);
         let u = probe(&cfg, &dir, true).await;
-        assert_eq!(u.behind, None);
+        assert_eq!((u.behind, u.ahead), (None, None));
         assert!(u.error.as_deref().unwrap().contains("no upstream"), "{u:?}");
         assert!(u.fetched_at.is_some());
     }
