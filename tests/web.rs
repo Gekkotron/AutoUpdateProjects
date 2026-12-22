@@ -648,3 +648,26 @@ async fn project_auto_update_override_persists() {
     assert!(page.contains("auto-update time must be HH:MM"), "{page}");
     assert_eq!(env.state.store.get("demo").unwrap().auto_update, expected);
 }
+
+#[tokio::test]
+async fn favicon_is_public_and_pages_link_it() {
+    // Served before login, and even with the web login disabled.
+    for env in [env_with(&[]).await, TestEnv::start().await] {
+        for path in ["/favicon.svg", "/favicon.ico"] {
+            let r = web_client().get(env.url(path)).send().await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "{path}");
+            assert_eq!(r.headers()["content-type"], "image/svg+xml");
+            assert!(r.text().await.unwrap().starts_with("<svg"));
+        }
+    }
+    let env = env_with(&[]).await;
+    let r = web_client().get(env.url("/login")).send().await.unwrap();
+    let csp = r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(csp.contains("img-src 'self'"), "{csp}");
+    let body = r.text().await.unwrap();
+    assert!(body.contains(r#"rel="icon""#) && body.contains(r#"href="/favicon.svg""#));
+    assert!(body.contains(r#"<svg class="mark""#));
+}
