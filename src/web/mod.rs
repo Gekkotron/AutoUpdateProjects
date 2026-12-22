@@ -17,7 +17,7 @@ use axum::{
 use maud::Markup;
 use serde::Deserialize;
 
-use crate::api::project_views;
+use crate::api::{enqueue_all, project_views};
 use crate::app::AppState;
 use crate::auth::verify_password;
 use crate::projects::{ProjectInput, detect_update_script};
@@ -42,6 +42,8 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/projects/{name}/edit", get(edit_page).post(edit))
         .route("/projects/{name}/remove", post(remove))
         .route("/projects/{name}/update", post(update))
+        .route("/update-all", post(update_all))
+        .route("/check-updates", post(check_updates))
         .route("/projects/{name}/log", get(log_page))
         .route("/projects/{name}/log.txt", get(log_txt))
         .layer(middleware::from_fn_with_state(state, guard))
@@ -316,6 +318,16 @@ async fn update(State(state): State<AppState>, Path(name): Path<String>) -> Resp
         Ok(job) => Redirect::to(&format!("/projects/{name}/log?job={}", job.id)).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+async fn update_all(State(state): State<AppState>) -> Redirect {
+    enqueue_all(&state);
+    Redirect::to("/")
+}
+
+async fn check_updates(State(state): State<AppState>) -> Redirect {
+    state.upstream.request_refresh();
+    Redirect::to("/")
 }
 
 #[derive(Deserialize)]

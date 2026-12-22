@@ -6,4 +6,5 @@ pub mod config;
 pub mod jobs;
 pub mod mcp;
 pub mod projects;
+pub mod upstream;
 pub mod web;

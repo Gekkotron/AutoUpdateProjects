@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::AppState;
 use crate::jobs::{Job, git_head};
 use crate::projects::{Project, detect_update_script};
+use crate::upstream::Upstream;
 
 const DEFAULT_TAIL: usize = 100;
 const MAX_TAIL: usize = 2000;
@@ -24,6 +25,8 @@ pub struct ProjectView {
     pub script: Option<String>,
     pub head: Option<String>,
     pub last_job: Option<Job>,
+    /// `None` until the first check of this project.
+    pub upstream: Option<Upstream>,
 }
 
 #[derive(Serialize)]
@@ -42,6 +45,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/projects", get(list_projects))
         .route("/api/projects/{name}/update", post(start_update))
+        .route("/api/update-all", post(update_all))
         .route("/api/jobs/{id}", get(get_job))
 }
 
@@ -61,6 +65,7 @@ pub fn project_view(state: &AppState, p: &Project) -> ProjectView {
         script: detect_update_script(&p.dir).map(|s| s.display().to_string()),
         head: git_head(&p.dir),
         last_job: state.runner.last_for(&p.name),
+        upstream: state.upstream.get(&p.name),
     }
 }
 
@@ -71,6 +76,29 @@ pub(crate) fn project_views(state: &AppState) -> Vec<ProjectView> {
         .list()
         .iter()
         .map(|p| project_view(state, p))
+        .collect()
+}
+
+/// This service's own repository. Its `update.sh` restarts the service a few
+/// seconds after it finishes, which would interrupt any job queued after it.
+const SELF_REPO: &str = "Gekkotron/AutoUpdateProjects";
+
+/// Queues an update of every project, this service's own project last; an
+/// already active job is returned as is.
+pub(crate) fn enqueue_all(state: &AppState) -> Vec<Job> {
+    let mut projects = state.store.list();
+    // Stable sort: store order otherwise.
+    projects.sort_by_key(|p| p.repo.eq_ignore_ascii_case(SELF_REPO));
+    projects
+        .iter()
+        .filter_map(|p| match state.runner.enqueue(&p.name) {
+            Ok(job) => Some(job),
+            // Only possible if the project was removed since `list`.
+            Err(e) => {
+                tracing::warn!("cannot queue {}: {e}", p.name);
+                None
+            }
+        })
         .collect()
 }
 
@@ -94,6 +122,10 @@ async fn start_update(State(state): State<AppState>, Path(name): Path<String>) -
         Ok(job) => (StatusCode::ACCEPTED, Json(job)).into_response(),
         Err(_) => not_found("unknown project"),
     }
+}
+
+async fn update_all(State(state): State<AppState>) -> Response {
+    (StatusCode::ACCEPTED, Json(enqueue_all(&state))).into_response()
 }
 
 async fn get_job(
