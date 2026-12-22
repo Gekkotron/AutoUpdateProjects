@@ -47,19 +47,19 @@ button.link{border:0;background:none;padding:0;color:var(--muted);font-weight:40
 table{border-collapse:collapse;width:100%}\
 th{font-size:.8rem;font-weight:600;color:var(--muted);text-align:left;padding:.65rem 1rem;border-bottom:1px solid var(--rule)}\
 td{padding:.85rem 1rem;border-top:1px solid var(--rule);vertical-align:top}tbody tr:first-child td{border-top:0}\
-tr.s-behind{--lamp:var(--amber)}tr.s-ok{--lamp:var(--green)}tr.s-unknown{--lamp:var(--rule)}\
+tr.s-behind{--lamp:var(--amber)}tr.s-ok{--lamp:var(--green)}tr.s-unknown{--lamp:var(--rule)}tr.s-local{--lamp:var(--blue)}tr.s-bad{--lamp:var(--red)}\
 td.project{box-shadow:inset 3px 0 0 var(--lamp,transparent)}\
 .name{font-weight:650}.sub{font-size:.85rem;color:var(--muted)}.sub a{color:var(--muted)}\
 .badge{display:inline-flex;align-items:center;gap:.4rem;padding:.15rem .55rem;border-radius:999px;font-size:.8rem;\
 font-weight:560;white-space:nowrap;text-decoration:none}\
 .badge::before{content:'';width:.42rem;height:.42rem;border-radius:50%;background:currentColor}\
 .warn{background:var(--amber-bg);color:var(--amber)}.ok{background:var(--green-bg);color:var(--green)}\
-.bad{background:var(--red-bg);color:var(--red)}.run{background:var(--blue-bg);color:var(--blue)}\
+.bad{background:var(--red-bg);color:var(--red)}.run,.local{background:var(--blue-bg);color:var(--blue)}\
 .idle{color:var(--muted);border:1px solid var(--rule)}\
 a.badge:hover{filter:brightness(.95)}\
 .run::before{animation:blink 1.2s ease-in-out infinite}@keyframes blink{50%{opacity:.25}}\
 @media (prefers-reduced-motion:reduce){.run::before{animation:none}}\
-.when{display:block;margin-top:.3rem;font-size:.8rem;color:var(--muted)}\
+.when{display:block;margin-top:.3rem;font-size:.8rem;color:var(--muted)}.when a{color:inherit}\
 .actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:.4rem .85rem}\
 .actions>a{font-size:.875rem;color:var(--muted)}.actions>a:hover{color:var(--ink)}\
 .empty{padding:2.5rem 1.5rem;text-align:center}\
@@ -139,13 +139,6 @@ fn short(s: &str) -> String {
     s.chars().take(7).collect()
 }
 
-fn heads(j: &Job) -> Option<String> {
-    match (&j.head_before, &j.head_after) {
-        (Some(a), Some(b)) => Some(format!("{}\u{2192}{}", short(a), short(b))),
-        _ => None,
-    }
-}
-
 fn job_time(j: &Job) -> OffsetDateTime {
     j.finished_at.or(j.started_at).unwrap_or(j.queued_at)
 }
@@ -214,42 +207,111 @@ pub fn login(error: Option<&str>) -> Markup {
     )
 }
 
-/// Row class driving the coloured edge: amber when behind, green when current.
+/// How a checkout compares with its upstream branch.
+#[derive(Clone, Copy, PartialEq)]
+enum Sync {
+    Current,
+    Behind(u32),
+    /// Local commits that are not on GitHub, nothing to pull.
+    Ahead(u32),
+    /// `(behind, ahead)`: both, so a fast-forward update will fail.
+    Diverged(u32, u32),
+}
+
+/// `None` until checked, or when the check failed.
+fn sync(v: &ProjectView) -> Option<Sync> {
+    let u = v.upstream.as_ref()?;
+    Some(match (u.behind?, u.ahead.unwrap_or(0)) {
+        (0, 0) => Sync::Current,
+        (b, 0) => Sync::Behind(b),
+        (0, a) => Sync::Ahead(a),
+        (b, a) => Sync::Diverged(b, a),
+    })
+}
+
+fn commits(n: u32) -> String {
+    format!("{n} {}", if n == 1 { "commit" } else { "commits" })
+}
+
+/// Row class driving the coloured edge.
 fn row_class(v: &ProjectView) -> &'static str {
-    match v.upstream.as_ref().and_then(|u| u.behind) {
-        Some(0) => "s-ok",
-        Some(_) => "s-behind",
+    match sync(v) {
+        Some(Sync::Current) => "s-ok",
+        Some(Sync::Behind(_)) => "s-behind",
+        Some(Sync::Ahead(_)) => "s-local",
+        Some(Sync::Diverged(..)) => "s-bad",
         None => "s-unknown",
     }
 }
 
-/// "Status" cell: how far the checkout is behind its upstream branch.
+/// "Status" cell: how the checkout compares with its upstream branch, and the
+/// commit it is at.
 fn status(v: &ProjectView) -> Markup {
     let Some(u) = &v.upstream else {
         return html! { span.badge.idle { "Checking\u{2026}" } };
     };
+    let github = format!("https://github.com/{}", v.repo);
+    let state = sync(v);
     html! {
-        @match u.behind {
-            Some(0) => span.badge.ok { "Up to date" },
-            Some(n) => {
-                @let text = html! {
-                    "Update available \u{b7} " (n) @if n == 1 { " commit" } @else { " commits" }
-                };
+        @match state {
+            Some(Sync::Current) => span.badge.ok { "Up to date" },
+            Some(Sync::Behind(n)) => {
+                @let text = html! { "Update available \u{b7} " (commits(n)) };
                 @if let (Some(head), Some(upstream_head)) = (&v.head, &u.upstream_head) {
-                    a.badge.warn href={"https://github.com/" (v.repo) "/compare/" (head) "..." (upstream_head)}
+                    a.badge.warn href={(github) "/compare/" (head) "..." (upstream_head)}
                         target="_blank" rel="noopener noreferrer" title="See the new commits on GitHub" { (text) }
                 } @else { span.badge.warn { (text) } }
             }
+            Some(Sync::Ahead(n)) => span.badge.local
+                title="The checkout has commits that are not on GitHub. Updating won't change them." {
+                    (commits(n)) " not on GitHub"
+                },
+            Some(Sync::Diverged(b, a)) => span.badge.bad
+                title="The checkout has local commits and is missing commits from GitHub, so an update will likely fail." {
+                    "Diverged \u{b7} " (b) " behind, " (a) " local"
+                },
             None => span.badge.idle title=[u.error.as_deref()] { "Check failed" },
         }
-        span.when { "Checked " (fmt_time(u.checked_at)) }
+        span.when {
+            @if let Some(head) = &v.head {
+                "At "
+                // A checkout with local commits is at a commit GitHub doesn't have.
+                @if matches!(state, Some(Sync::Ahead(_) | Sync::Diverged(..))) {
+                    span.mono { (short(head)) }
+                } @else {
+                    a.mono href={(github) "/commit/" (head)} target="_blank" rel="noopener noreferrer"
+                        title="This commit on GitHub" { (short(head)) }
+                }
+                ", checked "
+            } @else { "Checked " }
+            (fmt_time(u.checked_at))
+        }
     }
+}
+
+/// The commits a job moved the checkout through, linked to GitHub when `repo`
+/// is given.
+fn update_range(j: &Job, repo: Option<&str>) -> Option<Markup> {
+    let (Some(before), Some(after)) = (&j.head_before, &j.head_after) else {
+        return None;
+    };
+    if before == after {
+        return Some(html! { "No new commits" });
+    }
+    let text = html! { "From " span.mono { (short(before)) } " to " span.mono { (short(after)) } };
+    Some(match repo {
+        Some(r) => html! {
+            a href={"https://github.com/" (r) "/compare/" (before) "..." (after)}
+                target="_blank" rel="noopener noreferrer" title="See these commits on GitHub" { (text) }
+        },
+        None => text,
+    })
 }
 
 pub fn list(views: &[ProjectView]) -> Markup {
     let behind = |v: &ProjectView| v.upstream.as_ref().and_then(|u| u.behind);
     let outdated = views.iter().filter(|v| behind(v) > Some(0)).count();
-    let all_current = !views.is_empty() && views.iter().all(|v| behind(v) == Some(0));
+    let all_current = !views.is_empty() && views.iter().all(|v| sync(v) == Some(Sync::Current));
     layout(
         "Projects",
         true,
@@ -291,16 +353,14 @@ pub fn list(views: &[ProjectView]) -> Markup {
                                     td {
                                         @if let Some(j) = &v.last_job {
                                             a class={"badge " (state_tone(j.state))} href={"/projects/" (v.name) "/log?job=" (j.id)} { (state_label(j.state)) }
-                                            span.when {
-                                                (fmt_time(job_time(j)))
-                                                @if let Some(h) = heads(j) { " " span.mono { (h) } }
-                                            }
+                                            span.when { (fmt_time(job_time(j))) }
+                                            @if let Some(r) = update_range(j, Some(&v.repo)) { span.when { (r) } }
                                         } @else { span.muted { "Never" } }
                                     }
                                     td {
                                         div.actions {
                                             form.inline method="post" action={"/projects/" (v.name) "/update"} {
-                                                @if behind(v) > Some(0) { button.primary { "Update" } } @else { button { "Update" } }
+                                                @if matches!(sync(v), Some(Sync::Behind(_))) { button.primary { "Update" } } @else { button { "Update" } }
                                             }
                                             a href={"/projects/" (v.name) "/log"} { "Log" }
                                             a href={"/projects/" (v.name) "/edit"} { "Edit" }
@@ -392,7 +452,7 @@ pub fn log(project: &str, job: Option<&Job>, text: &str, history: &[Job]) -> Mar
                 div.meta {
                     (state_badge(j.state))
                     span.muted { (fmt_time(job_time(j))) }
-                    @if let Some(h) = heads(j) { span.mono.muted { (h) } }
+                    @if let Some(r) = update_range(j, None) { span.muted { (r) } }
                 }
                 @if let Some(e) = &j.error { p.err { (e) } }
                 pre id="log" data-url={"/projects/" (project) "/log.txt?job=" (j.id)}
@@ -440,7 +500,7 @@ mod tests {
     use super::*;
     use crate::upstream::Upstream;
 
-    fn view(behind: u32) -> ProjectView {
+    fn view(behind: u32, ahead: u32) -> ProjectView {
         ProjectView {
             name: "r".into(),
             repo: "o/r".into(),
@@ -450,6 +510,7 @@ mod tests {
             last_job: None,
             upstream: Some(Upstream {
                 behind: Some(behind),
+                ahead: Some(ahead),
                 upstream_head: Some("bbb".into()),
                 error: None,
                 checked_at: OffsetDateTime::now_utc(),
@@ -460,15 +521,63 @@ mod tests {
 
     #[test]
     fn list_links_repo_and_labels_status() {
-        let page = list(&[view(2)]).into_string();
+        let page = list(&[view(2, 0)]).into_string();
         assert!(page.contains(r#"href="https://github.com/o/r""#));
         assert!(page.contains("Update available \u{b7} 2 commits"));
         assert!(page.contains(r#"href="https://github.com/o/r/compare/aaa...bbb""#));
         assert!(page.contains("1 of 1 projects have updates"));
 
-        let page = list(&[view(0)]).into_string();
+        let page = list(&[view(0, 0)]).into_string();
         assert!(page.contains("Up to date"));
         assert!(!page.contains("Update available"));
+        assert!(page.contains(r#"href="https://github.com/o/r/commit/aaa""#));
+        assert!(page.contains("All projects are up to date"));
+    }
+
+    #[test]
+    fn local_commits_are_not_up_to_date() {
+        let page = list(&[view(0, 1)]).into_string();
+        assert!(page.contains("1 commit not on GitHub"), "{page}");
+        assert!(!page.contains("Up to date") && !page.contains("All projects are up to date"));
+        // GitHub doesn't have the local HEAD, so don't link to it.
+        assert!(!page.contains("/commit/aaa"));
+
+        let page = list(&[view(2, 1)]).into_string();
+        assert!(page.contains("Diverged \u{b7} 2 behind, 1 local"), "{page}");
+        assert!(page.contains("1 of 1 projects have updates"));
+    }
+
+    #[test]
+    fn last_update_names_its_commit_range() {
+        let now = OffsetDateTime::now_utc();
+        let job = |before: &str, after: &str| Job {
+            id: "r-1".into(),
+            project: "r".into(),
+            state: JobState::Succeeded,
+            queued_at: now,
+            started_at: Some(now),
+            finished_at: Some(now),
+            exit_code: Some(0),
+            head_before: Some(before.into()),
+            head_after: Some(after.into()),
+            script: None,
+            health: None,
+            error: None,
+        };
+        let range = update_range(&job("26459c417", "ada6fabde"), Some("o/r"))
+            .unwrap()
+            .into_string();
+        assert!(
+            range.contains(
+                "From <span class=\"mono\">26459c4</span> to <span class=\"mono\">ada6fab</span>"
+            ),
+            "{range}"
+        );
+        assert!(range.contains(r#"href="https://github.com/o/r/compare/26459c417...ada6fabde""#));
+        let same = update_range(&job("aaa", "aaa"), None)
+            .unwrap()
+            .into_string();
+        assert_eq!(same, "No new commits");
     }
 
     #[test]
