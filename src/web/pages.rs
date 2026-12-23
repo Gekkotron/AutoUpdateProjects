@@ -8,9 +8,47 @@ use crate::api::ProjectView;
 use crate::autoupdate::AutoUpdate;
 use crate::jobs::{Job, JobState};
 
-/// System fonts only: the CSP (`default-src 'none'`) blocks web fonts and images,
-/// so every mark (lamps, row edges) is drawn with CSS.
-const STYLE: &str = "\
+/// The logo: a mini PC's face with an update arrow circling its status lamp.
+/// Shapes carry classes so the header and the favicon share one set of rules.
+macro_rules! mark_shapes {
+    () => {
+        "<rect class=\"box\" x=\"1\" y=\"1\" width=\"30\" height=\"30\" rx=\"8\"/>\
+<path class=\"arc\" d=\"M21.46 9.49A8.5 8.5 0 1 1 9.49 10.54\"/>\
+<path class=\"tip\" d=\"M11.8 7.78 7.04 8.48 11.94 12.6Z\"/>\
+<circle class=\"led\" cx=\"16\" cy=\"16\" r=\"3\"/>"
+    };
+}
+
+/// Fixed logo colours (it's a logo, not a status), with a lighter box in dark mode
+/// so it doesn't sink into a dark header or tab strip.
+macro_rules! mark_css {
+    () => {
+        ".mark .box{fill:#17202a}.mark .arc{fill:none;stroke:#f2f4f6;stroke-width:3;stroke-linecap:round}\
+.mark .tip{fill:#f2f4f6}.mark .led{fill:#4cc98a}\
+@media (prefers-color-scheme:dark){.mark .box{fill:#2b353f}}"
+    };
+}
+
+/// Served at `/favicon.svg`; the root carries the `mark` class its own rules select on.
+pub const FAVICON: &str = concat!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"mark\" viewBox=\"0 0 32 32\"><style>",
+    mark_css!(),
+    "</style>",
+    mark_shapes!(),
+    "</svg>"
+);
+
+const MARK: &str = concat!(
+    "<svg class=\"mark\" viewBox=\"0 0 32 32\" aria-hidden=\"true\">",
+    mark_shapes!(),
+    "</svg>"
+);
+
+/// System fonts only: the CSP blocks web fonts and any image not served by this
+/// service, so the logo is inline SVG and every other mark (lamps, row edges) is CSS.
+const STYLE: &str = concat!(
+    mark_css!(),
+    "\
 :root{color-scheme:light dark;--paper:#f2f4f6;--surface:#fff;--ink:#17202a;--muted:#5d6874;--rule:#dce1e6;\
 --amber:#9a5800;--amber-bg:#fff0d4;--green:#1d7444;--green-bg:#e2f2e8;--red:#b42318;--red-bg:#fdeceb;\
 --blue:#2353c0;--blue-bg:#e5edfc;--term:#0f1a24;--term-ink:#d3dce5;\
@@ -27,7 +65,7 @@ a{color:inherit;text-decoration-color:var(--rule);text-underline-offset:.2em}a:h
 .wrap{max-width:72rem;margin:0 auto;padding:0 1.25rem}\
 .bar .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;padding-top:.85rem;padding-bottom:.85rem}\
 .brand{font-weight:700;letter-spacing:-.01em;text-decoration:none;margin-right:auto;display:flex;align-items:center;gap:.55rem}\
-.brand::before{content:'';width:.6rem;height:.6rem;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px var(--green-bg)}\
+.mark{width:1.6rem;height:1.6rem;flex:none}\
 .bar nav{display:flex;align-items:center;gap:1.1rem;font-size:.9rem}.bar nav a{text-decoration:none;color:var(--muted)}\
 .bar nav a:hover{color:var(--ink)}\
 main.wrap{padding-top:2rem;padding-bottom:3rem}\
@@ -86,7 +124,8 @@ padding:1rem 1.25rem;border-radius:10px;overflow:auto;white-space:pre-wrap;max-h
 .history{list-style:none;padding:0;margin:0;overflow:hidden;font-size:.9rem}\
 .history li{display:grid;grid-template-columns:7rem 6.5rem 1fr;align-items:center;gap:.4rem .9rem;padding:.6rem 1rem;border-top:1px solid var(--rule)}\
 .history li:first-child{border-top:0}.history .badge{justify-self:start}.history li.current{box-shadow:inset 3px 0 0 var(--ink)}\
-footer.wrap{padding-bottom:2rem;font-size:.8rem;color:var(--muted)}";
+footer.wrap{padding-bottom:2rem;font-size:.8rem;color:var(--muted)}"
+);
 
 /// Values shown in the add/edit form (also what the user last submitted).
 #[derive(Default, Clone)]
@@ -205,12 +244,13 @@ fn layout(title: &str, logged_in: bool, body: Markup) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " - geekom-updater" }
+                link rel="icon" type="image/svg+xml" href="/favicon.svg";
                 style { (maud::PreEscaped(STYLE)) }
             }
             body {
                 header.bar {
                     div.wrap {
-                        a.brand href="/" { "geekom-updater" }
+                        a.brand href="/" { (maud::PreEscaped(MARK)) "geekom-updater" }
                         @if logged_in {
                             nav {
                                 a href="/" { "Projects" }

@@ -27,7 +27,7 @@ use pages::{FormPage, FormValues};
 const COOKIE: &str = "gu_session";
 const LOG_LINES: usize = 2000;
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; \
-connect-src 'self'; form-action 'self'; frame-ancestors 'none'";
+img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /// Serializes check -> verify -> record in the login handler so concurrent
 /// wrong guesses cannot all slip past the limiter.
@@ -36,6 +36,8 @@ static LOGIN_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/login", get(login_page).post(login))
+        .route("/favicon.svg", get(favicon))
+        .route("/favicon.ico", get(favicon))
         .route("/logout", post(logout))
         .route("/", get(list))
         .route("/projects/new", get(new_page))
@@ -83,6 +85,10 @@ async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Respo
 }
 
 async fn guard_inner(state: &AppState, req: Request, next: Next) -> Response {
+    // The icon is public: the login and "disabled" pages show it too.
+    if matches!(req.uri().path(), "/favicon.svg" | "/favicon.ico") {
+        return next.run(req).await;
+    }
     if state.cfg.admin_password_hash.is_none() {
         return pages::disabled().into_response();
     }
@@ -104,6 +110,18 @@ fn set_cookie(value: &str, max_age: u32) -> (header::HeaderName, String) {
     (
         header::SET_COOKIE,
         format!("{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"),
+    )
+}
+
+/// Browsers that ignore `<link rel=icon>` still ask for `/favicon.ico`; they
+/// accept SVG there when the content type says so.
+async fn favicon() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        pages::FAVICON,
     )
 }
 
